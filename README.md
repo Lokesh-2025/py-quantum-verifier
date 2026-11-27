@@ -62,11 +62,13 @@ a claimed amplification from uniform noise and blocks under-powered runs up fron
 noise model and re-validates the winner on a seed it was never scored on, so a circuit that wins
 only in ideal simulation loses.
 
-## Benchmark results
+## Benchmark (synthetic suite)
+
+These numbers describe this 30-circuit test suite, not real hardware.
 
 30 circuits (Bell, GHZ incl. star fan-out, QAOA, hardware-efficient ansätze, `rzz` pairs/chains, plus
-deliberately broken and buggy-compiler variants) × 2 device presets, 4096 shots, fixed seeds.
-All numbers are produced by `benchmarks/run_benchmark.py`:
+deliberately broken and buggy-compiler variants) × 2 device presets, 4096 shots, fixed seeds,
+produced by `benchmarks/run_benchmark.py`:
 
 | Metric | ibm-heron | ionq-forte-1 |
 |---|---|---|
@@ -82,16 +84,12 @@ All numbers are produced by `benchmarks/run_benchmark.py`:
 | Fake-entanglement circuits rejected by `falsify_claim` | 3/3 | 3/3 |
 | Non-broken circuits rejected by `falsify_claim` | 2/27 | 2/27 |
 
-Reading it honestly:
+Takeaways:
 - The 8 IonQ blocks are exactly the 8 buggy-compiler variants; none of the 9 clean `rzz` circuits is flagged.
-- The 2 heron blocks are 5- and 6-qubit star-GHZ circuits (degree 4 and 5 > heavy-hex limit 3).
-- The "fake-entanglement" circuits (a `cx` on `|0>`, or an all-zero-parameter ansatz) show a ~99% "Bell/GHZ signal", so a
-  claim-matching check alone says **GO**. The control-circuit test is what rejects them. That is why both functions exist.
-- The 2 non-broken `falsify_claim` rejections are the `rzz(0.3)` pair and its buggy-compiler duplicate: a 0.3 rad rotation
-  changes the output distribution by ~2–3% TVD, below the detection threshold. That is a real "effect too small to separate
-  from noise" result, not a bug.
-- The buggy-compiler variants are an emulation (`Device.with_native_equivalences(direct_rzz=False)`), not a run of a vendor SDK.
-  Noise rates are representative presets, so treat the percentages as a property of this suite, not of real hardware.
+- The fake-entanglement circuits (a `cx` on `|0>`, or an all-zero-parameter ansatz) show a ~99% "Bell/GHZ signal", so
+  `verify_experiment` passes them. Only the control-circuit test in `falsify_claim` rejects them, which is why both exist.
+- The 2 non-broken `falsify_claim` rejections are the `rzz(0.3)` pair and its buggy-compiler duplicate: a rotation that
+  small can't be separated from noise.
 
 Reproduce:
 
@@ -126,6 +124,12 @@ dev = get_device("ibm-heron").with_noise(p1=3e-4, p2=5e-3, readout=2e-2)
 The native-gate models are offline approximations (single-qubit gates compile to `rz`/`sx`/`x`, with `rz`
 treated as a free frame change). They reproduce the structural failure modes above, not vendor-exact
 pulse counts. Treat a `GO` as "passed these checks", not as a hardware guarantee.
+
+## Limitations
+
+- The "buggy compiler" is emulated (`Device.with_native_equivalences(direct_rzz=False)`), not a run of IonQ's real software.
+- Noise rates are representative presets, not live calibration data.
+- A `GO` means the circuit passed these checks, not that it will work on hardware.
 
 ## Development
 
