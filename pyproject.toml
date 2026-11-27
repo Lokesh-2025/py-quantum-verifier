@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "py-quantum-verifier"
+version = "0.1.0"
+description = "Deterministic pre-flight verification for quantum circuits: catches silent transpiler blowups, topology traps and noise-only 'signals' before you spend hardware time."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["quantum", "qiskit", "verification", "transpiler", "noise"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "qiskit>=2.0",
+    "qiskit-aer",
+    "numpy",
+]
+
+[project.optional-dependencies]
+pennylane = ["pennylane>=0.38"]
+cuda = ["cudaq"]
+tket = ["pytket", "pytket-qiskit"]
+dev = ["pytest>=7"]
+all = ["pennylane>=0.38", "cudaq", "pytket", "pytket-qiskit", "pytest>=7"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/py_quantum_verifier"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
