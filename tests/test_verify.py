@@ -191,3 +191,8 @@ def test_gradients_with_pennylane():
     assert r["n_params"] == 2 and not r["barren_plateau_risk"]
     flat = analyze_circuit_gradients(ansatz, [0.0, 0.0], 1)  # <Z>=1 is a stationary point
     assert flat["barren_plateau_risk"]
+
+
+def test_large_angle_rzz_is_not_flagged_as_inflation():
+    # |2.5 rad| > a quarter turn: native ZZ legitimately needs 2 chunks.
+    assert gate_synthesis_check(rzz_circuit(2.5), "ionq-forte-1")["passed"]

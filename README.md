@@ -62,6 +62,43 @@ a claimed amplification from uniform noise and blocks under-powered runs up fron
 noise model and re-validates the winner on a seed it was never scored on, so a circuit that wins
 only in ideal simulation loses.
 
+## Benchmark results
+
+30 circuits (Bell, GHZ incl. star fan-out, QAOA, hardware-efficient ansätze, `rzz` pairs/chains, plus
+deliberately broken and buggy-compiler variants) × 2 device presets, 4096 shots, fixed seeds.
+All numbers are produced by `benchmarks/run_benchmark.py`:
+
+| Metric | ibm-heron | ionq-forte-1 |
+|---|---|---|
+| Circuits run | 30 | 30 |
+| `verify_experiment` GO | 28 (93.3%) | 22 (73.3%) |
+| `verify_experiment` BLOCK | 2 (6.7%) | 8 (26.7%) |
+| &nbsp;&nbsp;of which gate-synthesis inflation | 0 | 8 |
+| &nbsp;&nbsp;of which topology (routing) | 2 | 0 |
+| &nbsp;&nbsp;of which ground-truth claim failed | 0 | 0 |
+| Buggy-compiler `rzz` variants caught | 0/8 (n/a: cz-native, 2 cz is the minimum) | 8/8 |
+| Clean-compiler `rzz` circuits falsely blocked | 0/9 | 0/9 |
+| Fake-entanglement circuits (missing `h`) passed by `verify_experiment` | 3/3 | 3/3 |
+| Fake-entanglement circuits rejected by `falsify_claim` | 3/3 | 3/3 |
+| Non-broken circuits rejected by `falsify_claim` | 2/27 | 2/27 |
+
+Reading it honestly:
+- The 8 IonQ blocks are exactly the 8 buggy-compiler variants; none of the 9 clean `rzz` circuits is flagged.
+- The 2 heron blocks are 5- and 6-qubit star-GHZ circuits (degree 4 and 5 > heavy-hex limit 3).
+- The "fake-entanglement" circuits (a `cx` on `|0>`, or an all-zero-parameter ansatz) show a ~99% "Bell/GHZ signal", so a
+  claim-matching check alone says **GO**. The control-circuit test is what rejects them. That is why both functions exist.
+- The 2 non-broken `falsify_claim` rejections are the `rzz(0.3)` pair and its buggy-compiler duplicate: a 0.3 rad rotation
+  changes the output distribution by ~2–3% TVD, below the detection threshold. That is a real "effect too small to separate
+  from noise" result, not a bug.
+- The buggy-compiler variants are an emulation (`Device.with_native_equivalences(direct_rzz=False)`), not a run of a vendor SDK.
+  Noise rates are representative presets, so treat the percentages as a property of this suite, not of real hardware.
+
+Reproduce:
+
+```bash
+pip install -e ".[dev]" && python benchmarks/run_benchmark.py --json benchmarks/results.json
+```
+
 ## API
 
 | Function | What it does |

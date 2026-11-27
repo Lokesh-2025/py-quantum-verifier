@@ -1,13 +1,14 @@
 """Structural checks: semantics, topology, gate-synthesis inflation."""
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 from qiskit import QuantumCircuit
 
 from .circuits import as_circuit
 from .devices import Device, get_device
-from .native import to_native
+from .native import ZZ_MAX_TURNS, to_native
 
 GATE_INFLATION_MAX_RATIO = 8.0
 TUNABLE_2Q_MAX_RATIO = 1.5   # native 2q gate takes any angle -> expect ~1:1
@@ -78,6 +79,13 @@ def _n_2q(circuit: QuantumCircuit) -> int:
                if len(i.qubits) == 2 and i.operation.name not in _NON_GATES)
 
 
+def _min_native_zz(inst) -> int:
+    op = inst.operation
+    if op.name == "rzz" and not op.is_parameterized():
+        return max(1, math.ceil(abs(float(op.params[0])) / (2 * math.pi) / ZZ_MAX_TURNS))
+    return 1
+
+
 def gate_synthesis_check(circuit, device: "str | Device" = "ionq-forte-1", *,
                          transpiled: QuantumCircuit | None = None,
                          native_rzz_equivalence: bool = True) -> dict:
@@ -104,6 +112,11 @@ def gate_synthesis_check(circuit, device: "str | Device" = "ionq-forte-1", *,
     l_total, n_total = sum(logical.values()), sum(native.values())
     total_ratio = n_total / l_total if l_total else 1.0
     l2, n2 = _n_2q(circuit), _n_2q(transpiled)
+    if dev.target.two_qubit_native == "zz":
+        # Native ZZ only spans |turns| <= 0.25, so a large-angle rzz legitimately
+        # needs ceil(|turns|/0.25) native gates. That is the true minimum, not inflation.
+        l2 = sum(_min_native_zz(i) for i in circuit.data
+                 if len(i.qubits) == 2 and i.operation.name not in _NON_GATES)
     ratio_2q = n2 / l2 if l2 else 1.0
     limit_2q = FIXED_2Q_MAX_RATIO if dev.fixed_angle_two_qubit else TUNABLE_2Q_MAX_RATIO
 
