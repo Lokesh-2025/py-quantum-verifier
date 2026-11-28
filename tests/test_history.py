@@ -65,3 +65,20 @@ def test_chip_identity_insufficient_history_is_reported(fake_db):
 def test_compare_devices(fake_db):
     r = pqv.compare_devices()
     assert r["devices"][0]["name"] == "ibm_fez"
+
+
+def test_queue_status_and_device_details(fake_db):
+    assert pqv.queue_status()["queues"][0]["device"] == "ibm_fez"
+    d = pqv.get_device_details("ibm_fez")
+    assert d["num_qubits"] == 7 and d["calibration"]["source"] == "snapshot" and d["avg_cx_error"] > 0
+
+
+def test_route_job_picks_a_fitting_device(fake_db):
+    from tests.test_verify import bell
+    r = pqv.route_job(bell(), max_minutes=60, max_age_hours=24)
+    assert r["recommendation"] == "ibm_fez" and "snapshot" in r["ranked_devices"][0]["calibration"]
+    from qiskit import QuantumCircuit
+    big = QuantumCircuit(20, 20)
+    big.h(range(20))
+    big.measure(range(20), range(20))
+    assert "error" in pqv.route_job(big, max_age_hours=24)

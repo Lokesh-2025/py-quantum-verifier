@@ -15,10 +15,10 @@ from .falsify import FalsificationReport, build_control_circuit, falsify_claim
 from .gradients import analyze_circuit_gradients
 from .history import (
     HistoryUnavailable, best_qubits, best_qubits_for_reproducibility, check_chip_identity, compare_devices,
-    device_history, device_on_date, device_profile, get_alerts,
+    device_history, device_on_date, device_profile, get_alerts, get_device_details, queue_status, route_job,
 )
 from .intelligence import estimate_tolerance_band, recommend_tolerance
-from .jobs import job_results, job_status, submit_job, sync_memory_for_job
+from .jobs import cancel_job, ionq_preflight, job_results, job_status, list_jobs, submit_job, sync_memory_for_job
 from .memory import (
     memory_summary, shadow_mode_disagreement_log, tolerance_v2_disagreement_log, verdict_track_record,
 )
@@ -61,5 +61,6 @@ __all__ = [
     "graph_coloring_oracle_circuit", "verify_graph_coloring", "run_graph_coloring_search",
     # cost, accounts, jobs
     "estimate_ionq_cost", "estimate_ionq_gates", "estimate_runtime", "ibm_account_check", "ionq_account_check",
-    "submit_job", "job_status", "job_results", "sync_memory_for_job", "optional_features",
+    "submit_job", "job_status", "job_results", "sync_memory_for_job", "cancel_job", "list_jobs", "ionq_preflight",
+    "get_device_details", "queue_status", "route_job", "optional_features",
 ]

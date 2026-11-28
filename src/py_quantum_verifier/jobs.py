@@ -189,3 +189,29 @@ def sync_memory_for_job(job_id: str, provider: str, device: str | None = None, *
         memory.record_real_result(p["prediction_id"], round(amp, 4), job_id)
         done.append({"prediction_id": p["prediction_id"], "real_amplification": round(amp, 4)})
     return {"synced": True, "job_id": job_id, "recorded": done}
+
+
+def ionq_preflight(circuit, device: str = "qpu.forte-1", shots: int = 1024, *, ionq_http_get=None, **verify_kw) -> dict:
+    """Everything short of submitting: verifier gate, cost range, and (if a key is set) budget check."""
+    from .cost import estimate_ionq_cost
+    qc = as_circuit(circuit)
+    verdict = verify_experiment(qc, device, shots=shots, **verify_kw)
+    out = {"device": device, "verdict": verdict, "cost": estimate_ionq_cost([qc], shots), "would_submit": verdict.go}
+    if not _is_free_simulator("ionq", classify(device)[1]):
+        budget = _budget_check("ionq", classify(device)[1], qc, shots, None, ionq_http_get)
+        out["budget"] = budget
+        if budget.get("error"):
+            out["would_submit"] = False
+    return out
+
+
+def cancel_job(job_id: str, *, service=None) -> dict:
+    """Cancel an IBM job (never submits anything)."""
+    (service or _ibm_service()).job(job_id).cancel()
+    return {"job_id": job_id, "cancel_requested": True}
+
+
+def list_jobs(limit: int = 10, *, service=None) -> dict:
+    """Most recent IBM jobs on this account."""
+    jobs = (service or _ibm_service()).jobs(limit=limit)
+    return {"jobs": [{"job_id": j.job_id(), "status": str(j.status())} for j in jobs]}

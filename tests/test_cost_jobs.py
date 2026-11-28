@@ -195,3 +195,19 @@ def test_job_status_results_and_memory_sync(tmp_path):
                                                                      result=lambda: NS(get_counts=lambda: {"0": 5}))))
     assert pqv.job_status("x", "ionq", ionq_provider=ionq)["status"] == "COMPLETED"
     assert pqv.job_results("x", "ionq", ionq_provider=ionq)["counts"] == {"0": 5}
+
+
+def test_ionq_preflight_never_submits(monkeypatch):
+    monkeypatch.setenv("IONQ_API_KEY", "k")
+    get = lambda url, headers: resp({"projects": [{"id": "p", "name": "poor", "quotaLimit": 5, "quotaUsage": 0,  # noqa: E731
+                                                    "allowedTargets": ["qpu.forte-1"]}]})
+    out = pqv.ionq_preflight(bell(), "qpu.forte-1", ionq_http_get=get)
+    assert out["verdict"].go and out["would_submit"] is False and "exceeds remaining budget" in out["budget"]["error"]
+
+
+def test_cancel_and_list_jobs_use_the_service_only():
+    cancelled = []
+    job = NS(cancel=lambda: cancelled.append(1), job_id=lambda: "j", status=lambda: "RUNNING")
+    svc = NS(job=lambda jid: job, jobs=lambda limit: [job])
+    assert pqv.cancel_job("j", service=svc)["cancel_requested"] and cancelled == [1]
+    assert pqv.list_jobs(service=svc)["jobs"][0]["job_id"] == "j"

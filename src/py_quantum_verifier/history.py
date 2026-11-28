@@ -269,3 +269,71 @@ def compare_devices(sort_by: str = "cx_error") -> dict:
     key = {"cx_error": "avg_cx_error", "readout_error": "avg_readout_error", "queue": "pending_jobs"}.get(sort_by, "avg_cx_error")
     devs.sort(key=lambda d: (d[key] is None, d[key]))
     return {"sorted_by": sort_by, "source": _SNAPSHOT_SRC, "devices": devs}
+
+
+def queue_status() -> dict:
+    """Pending-job counts from the latest snapshot of every tracked IBM device (shortest queue first)."""
+    rows = _q("SELECT name, pending_jobs, operational, ts FROM device_snapshots WHERE id IN "
+              "(SELECT MAX(id) FROM device_snapshots WHERE provider = 'ibm' AND pending_jobs IS NOT NULL GROUP BY name)")
+    q = sorted(({"device": r[0], "pending_jobs": r[1], "operational": bool(r[2]), "as_of": r[3]} for r in rows),
+               key=lambda d: d["pending_jobs"])
+    return {"source": _SNAPSHOT_SRC, "queues": q}
+
+
+def get_device_details(device: str, *, source: str = "auto", max_age_hours: float = 2.0) -> dict:
+    """Per-device aggregate calibration (qubits, avg errors, T1/T2) from live or snapshot data, with provenance."""
+    name = _name(device)
+    cal = resolve_calibration(name, source, max_age_hours=max_age_hours)
+    if cal is None:
+        from .sources import last_fallback_reason
+        raise SourceUnavailable(f"no calibration data for '{name}' ({last_fallback_reason(name) or 'none available'}).")
+
+    def avg(d):
+        v = list(d.values())
+        return round(sum(v) / len(v), 5) if v else None
+
+    out = {"name": name, "provider": cal.provider, "num_qubits": cal.num_qubits, "calibration": cal.summary()}
+    if cal.provider == "ibm":
+        out.update(avg_readout_error=avg(cal.readout_error), avg_cx_error=avg(cal.pair_error),
+                   best_cx_error=round(min(cal.pair_error.values()), 5) if cal.pair_error else None,
+                   worst_cx_error=round(max(cal.pair_error.values()), 5) if cal.pair_error else None,
+                   avg_t1_us=round(avg(cal.t1_us), 1) if cal.t1_us else None,
+                   avg_t2_us=round(avg(cal.t2_us), 1) if cal.t2_us else None)
+    else:
+        out.update(error_1q=cal.p1, error_2q=cal.p2, spam_error=cal.readout, status=cal.status)
+    return out
+
+
+def route_job(circuit, shots: int = 1024, max_minutes: float = 10.0, *, source: str = "auto",
+              max_age_hours: float = 2.0) -> dict:
+    """Recommend the IBM device with the lowest estimated cost that fits the circuit (ties: lowest cx error)."""
+    from .circuits import as_circuit
+    from .cost import estimate_runtime
+    from .devices import resolve_device
+    qc = as_circuit(circuit)
+    names = [d["name"] for d in compare_devices()["devices"]]
+    ranked, skipped = [], []
+    for name in names:
+        try:
+            dev = resolve_device(name, source, max_age_hours=max_age_hours)
+            if dev.calibration is None or dev.calibration.source == "builtin":
+                raise SourceUnavailable(dev.provenance)
+            if (dev.calibration.num_qubits or 0) < qc.num_qubits:
+                skipped.append({"device": name, "reason": f"only {dev.calibration.num_qubits} qubits"})
+                continue
+            est = estimate_runtime(qc, dev, shots)
+            if est["total_estimate_mins"] > max_minutes:
+                skipped.append({"device": name, "reason": f"estimated {est['total_estimate_mins']} min exceeds budget"})
+                continue
+            errs = list(dev.calibration.pair_error.values())
+            ranked.append({"device": name, "estimated_mins": est["total_estimate_mins"],
+                           "queue_wait_mins": est["queue_wait_estimate_mins"], "circuit_depth": est["circuit_depth_after_transpile"],
+                           "avg_cx_error": round(sum(errs) / len(errs), 5) if errs else None,
+                           "calibration": dev.provenance})
+        except Exception as e:
+            skipped.append({"device": name, "reason": str(e)})
+    ranked.sort(key=lambda r: (r["estimated_mins"], r["avg_cx_error"] or 1))
+    if not ranked:
+        return {"error": "No device fits your budget/qubit requirements or has usable data.", "skipped_devices": skipped}
+    return {"recommendation": ranked[0]["device"], "ranked_devices": ranked, "skipped_devices": skipped,
+            "circuit_requires_qubits": qc.num_qubits, "budget_max_minutes": max_minutes}
