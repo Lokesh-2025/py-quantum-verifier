@@ -47,6 +47,9 @@ class ZZGate(Gate):
 
 
 ZZ_MAX_TURNS = 0.25
+#: Routing is randomized in the transpiler; take the best of this many fixed seeds so results are
+#: deterministic and not hostage to one unlucky draw (the reference tool draws once, unseeded).
+ROUTING_TRIALS = 8
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,12 @@ def compile_for_device(circuit: QuantumCircuit, device) -> QuantumCircuit:
     cal = device.calibration
     if cal is not None and cal.coupling_edges and device.target.two_qubit_native == "cz":
         from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
-        pm = generate_preset_pass_manager(optimization_level=1, target=build_target(cal), seed_transpiler=1234)
-        return pm.run(circuit)
+        target = build_target(cal)
+        best = None
+        for seed in range(ROUTING_TRIALS):
+            out = generate_preset_pass_manager(optimization_level=1, target=target, seed_transpiler=seed).run(circuit)
+            key = (sum(1 for i in out.data if len(i.qubits) == 2 and i.operation.name != "measure"), out.size())
+            if best is None or key < best[0]:
+                best = (key, out)
+        return best[1]
     return to_native(circuit, device.target)
