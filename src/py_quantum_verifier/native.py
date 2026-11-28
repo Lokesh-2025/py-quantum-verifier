@@ -98,11 +98,28 @@ def _split_large_zz(circuit: QuantumCircuit) -> QuantumCircuit:
     return out
 
 
+def _expand_rzz(circuit: QuantumCircuit) -> QuantumCircuit:
+    out = circuit.copy_empty_like()
+    for inst in circuit.data:
+        if inst.operation.name == "rzz":
+            a, b = inst.qubits
+            out.cx(a, b)
+            out.rz(inst.operation.params[0], b)
+            out.cx(a, b)
+        else:
+            out.append(inst.operation, inst.qubits, inst.clbits)
+    return out
+
+
 def to_native(circuit: QuantumCircuit, target: NativeTarget) -> QuantumCircuit:
     """Translate ``circuit`` to ``target``'s native basis (no routing)."""
     basis = list(target.basis_gates) + ["measure", "barrier", "delay"]
     if target.two_qubit_native == "zz":
         circuit = _split_large_zz(circuit)
+        if not target.direct_rzz:
+            # An unpatched compiler has no direct rzz -> ZZ rule and falls back to the generic cx decomposition.
+            # Expand explicitly so this does not depend on what else has registered into Qiskit's global library.
+            circuit = _expand_rzz(circuit)
     lib = _equivalence_library(target)
     pm = PassManager([
         BasisTranslator(lib, basis),
