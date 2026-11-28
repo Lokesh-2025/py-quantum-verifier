@@ -52,6 +52,9 @@ class Calibration:
     p2: float | None = None
     readout: float | None = None
     status: str | None = None
+    #: Snapshot mode stores per-qubit and per-pair rows separately; these are their own vendor calibration times.
+    readout_measured_at: str | None = None
+    pair_measured_at: str | None = None
 
     def label(self) -> str:
         """Human-readable provenance line included in every verdict."""
@@ -62,6 +65,18 @@ class Calibration:
         age_txt = f", data age {age:.1f}h (polled {self.fetched_at})" if age is not None else ", data age unknown"
         return f"calibration: {self.source} {self.device}, vendor-measured {when}{age_txt}"
 
+    def consistency_note(self, threshold_hours: float = 1.0) -> str | None:
+        """Set when readout and pair data come from calibrations more than ``threshold_hours`` apart."""
+        a, b = parse_utc(self.readout_measured_at), parse_utc(self.pair_measured_at)
+        if a is None or b is None:
+            return None
+        gap = abs((a - b).total_seconds()) / 3600
+        if gap <= threshold_hours:
+            return None
+        return (f"readout and pair data come from different calibrations {gap:.1f} hours apart "
+                f"(readout measured {a:%Y-%m-%d %H:%M} UTC, pairs measured {b:%Y-%m-%d %H:%M} UTC); "
+                "live data is more consistent")
+
     def age_hours(self) -> float | None:
         dt = parse_utc(self.fetched_at)
         return (utcnow() - dt).total_seconds() / 3600 if dt else None
@@ -70,5 +85,7 @@ class Calibration:
         return {"device": self.device, "provider": self.provider, "source": self.source,
                 "calibration_measured_at": self.measured_at, "fetched_at": self.fetched_at,
                 "data_age_hours": None if self.age_hours() is None else round(self.age_hours(), 2),
+                "readout_measured_at": self.readout_measured_at, "pair_measured_at": self.pair_measured_at,
+                "consistency_note": self.consistency_note(),
                 "label": self.label(), "note": self.note, "num_qubits": self.num_qubits,
                 "has_coupling_map": bool(self.coupling_edges)}

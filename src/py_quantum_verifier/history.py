@@ -242,6 +242,10 @@ def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours:
             "calibration": cal.summary()}
 
 
+#: A two-qubit gate error at or above this means the coupler is unusable (IBM reports 1.0 for dead couplers).
+DEAD_COUPLER_ERROR = 0.5
+
+
 def _group_cost(group, ro, edge_err):
     """(score, tree_links, all_links): readout of the qubits + a minimum spanning tree of the links inside the group
     (the n-1 links a circuit over the group needs). None if the group is not connected by links with known error."""
@@ -283,10 +287,15 @@ def best_connected_qubits(device: str, n: int = 5, *, source: str = "auto", max_
         raise ValueError("n must be at least 1")
     ro = {q: e for q, e in cal.readout_error.items() if e is not None}
     edge_err: dict[tuple[int, int], float] = {}
+    dead = set()
     for (a, b), e in cal.pair_error.items():
+        if e >= DEAD_COUPLER_ERROR:       # unusable coupler: never searched, never in the spanning tree
+            dead.add((min(a, b), max(a, b)))
+            continue
         if a in ro and b in ro:
             k = (min(a, b), max(a, b))
             edge_err[k] = min(e, edge_err.get(k, 1.0))
+    dead -= set(edge_err)                 # a link is dead only if no direction is usable
     nbrs: dict[int, set] = {}
     for a, b in edge_err:
         nbrs.setdefault(a, set()).add(b)
@@ -316,6 +325,7 @@ def best_connected_qubits(device: str, n: int = 5, *, source: str = "auto", max_
             "all_links_inside_group": [[a, b] for _, a, b in inside],
             "readout_errors": {q: round(ro[q], 5) for q in sorted(group)},
             "score": round(score, 6),
+            "dead_couplers_excluded": sorted([a, b] for a, b in dead),
             "scoring": "sum(readout_error) + two-qubit error of the n-1 links needed (lower = better); "
                        f"beam search (width {beam_width}), best group found",
             "calibration": cal.summary()}

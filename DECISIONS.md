@@ -39,7 +39,7 @@ Judgment calls made while bringing this library to functional parity with the re
    either (vendor APIs expose only current calibration).
 9. **`best_qubits` etc. use the same freshness rule** (default 6 h) for consistency; pass `max_age_hours`.
 10. **IonQ live is read-only** (`/backends` + the characterization URL). The IonQ live parsing could not be
-    verified against the real API here (no key) and is tested with mocks only. *(Superseded in part by 26: with a key
+    verified against the real API when first written; it has since been verified live (see 38, 39). *(Superseded in part by 26: with a key
     the noisy simulation now runs on IonQ's free cloud simulator, like the reference.)*
 
 ## Verdict logic
@@ -104,7 +104,7 @@ Judgment calls made while bringing this library to functional parity with the re
     (`ionq-cloud-simulator` / `local-aer`) and, when it fell back, why. `source="live"` makes the cloud simulator
     **required** (raises `SourceUnavailable`); `"auto"` falls back; `"snapshot"`/`"builtin"` always use local Aer.
     Named presets (`ionq-forte-1`) never use the cloud (they are "built-in typical numbers" by definition).
-    The module can only ever address the backend `ionq_simulator`, never a QPU. Tested with mocks only (no key here).
+    The module can only ever address the backend `ionq_simulator`, never a QPU. Verified live by the author on 2026-11-28 (see 38); the unit tests use mocks.
     Caveat: with the cloud simulator the noise comes from IonQ's named model, not from the calibration numbers shown.
 27. **Real IonQ native gates when available.** With `qiskit-ionq` installed, IonQ devices compile onto its real
     `gateset="native"` target (`gpi`, `gpi2`, `zz`), so counts match the reference. Without it, the built-in model is
@@ -142,8 +142,12 @@ Judgment calls made while bringing this library to functional parity with the re
 36. **Tests can no longer reach the network by accident**: `requests` is blocked in the default test run.
 37. **Package metadata:** `LICENSE` is the standard MIT text (the earlier single-long-line version is what made GitHub
     show "Other"); SPDX `license = "MIT"`, classifiers, keywords and URLs completed. Author: Lokesh Pullakandam only.
-38. **Not verified here:** the IonQ cloud-simulator call, the live IonQ device parsing (both mock-tested; no key),
-    and `.env` loading against a real user environment beyond the unit tests.
+38. **Verification status.** *Verified against the real services on 2026-11-28 (live run with real keys, by the
+    author):* IonQ live characterization (`qpu.forte-1`, `qpu.forte-enterprise-1`, `source="live"`), the IonQ
+    cloud-simulator call, `ionq_devices` live, the IonQ `/projects` budget response (limit / used / remaining), and on
+    IBM live `best_qubits`, `best_connected_qubits` and `verify_experiment` on `ibm_fez`. *Still unverified:* the live
+    IBM job paths (submit / status / results / cancel / list), real IonQ job submission, the CUDA-Q cross-check, and
+    `.env` loading beyond the unit tests. Those remain mock-tested only (or untested).
 
 ## IonQ live fixes and `best_connected_qubits`
 
@@ -162,8 +166,8 @@ Judgment calls made while bringing this library to functional parity with the re
 42. **Re-checked against the real shapes** (`/backends`: `backend`, `status`, `qubits`, `characterization_url`,
     `average_queue_time`; characterization: `date`, `fidelity.{1q,2q,spam}.mean`, `timing`): the field names used by
     `_live_ionq`, `ionq_devices`, `ionq_compare_devices`, `ionq_account_check` and the cloud-simulator path match. The
-    `/projects` response (`quotaLimit`, `quotaUsage`, `allowedTargets`) is unchanged from the reference and still only
-    mock-tested. Tests use these shapes with a fake API that returns 401 for any address without `/v0.3`.
+    `/projects` response (`quotaLimit`, `quotaUsage`, `allowedTargets`) was later confirmed against the real service
+    (see 38). The unit tests use these shapes with a fake API that returns 401 for any address without `/v0.3`.
 43. **`best_connected_qubits(device, n)`**: best *connected* group of `n` qubits. "Links used inside the group" is
     defined as the `n - 1` links of the minimum spanning tree of the links inside the group (what a circuit over the
     group needs), not every link, so denser groups are not penalised for having extra, unused links. Score = sum of
@@ -175,4 +179,17 @@ Judgment calls made while bringing this library to functional parity with the re
     actually connected.
 45. **Read-only live test** `tests/test_live_readonly.py` (marker `live`, needs `PQV_RUN_LIVE=1` and your own
     `IONQ_API_KEY`): reads an available QPU's calibration with `source="live"`, ranks devices, and runs one circuit on
-    IonQ's cloud *simulator*. It never submits to a QPU and writes nothing. Not run here (no key).
+    IonQ's cloud *simulator*. It never submits to a QPU and writes nothing. It was not run by me (no key here); the author's own live run on
+    2026-11-28 passed (see 38).
+46. **`best_connected_qubits` excludes dead couplers.** A two-qubit gate error >= 0.5 (IBM reports 1.0 for an unusable
+    coupler) is never searched and never in the spanning tree (`DEAD_COUPLER_ERROR = 0.5`); a link is dead only if no
+    direction is usable. The excluded links are listed in `dead_couplers_excluded`. If the only link joining two
+    qubits is dead, no group spans it (`SourceUnavailable`). `best_qubits` numbers are unchanged (it already takes
+    each qubit's *best* link, so a dead one cannot win).
+47. **Mixed-calibration snapshots are flagged, numbers untouched.** In snapshot mode the per-qubit readout rows and the
+    pair rows are stored separately and can come from different calibrations (13 h apart on `ibm_fez` in a real
+    measurement). The snapshot now records each part's own vendor time (`readout_measured_at`, `pair_measured_at`);
+    when they differ by more than 1 hour, `calibration["consistency_note"]` says the data come from different
+    calibrations X hours apart and that live data is more consistent. It appears on every result carrying calibration
+    info (`best_qubits`, `best_connected_qubits`, `best_qubits_for_reproducibility`, `verify_experiment`, ...). No value
+    is changed. Live data never triggers it.

@@ -164,3 +164,67 @@ def test_best_connected_needs_per_qubit_data():
         pqv.best_connected_qubits("qpu.forte-1", 3)           # IonQ has no per-qubit data
     with pytest.raises(SourceUnavailable):
         pqv.best_connected_qubits("ibm_fez", 3, source="live")
+
+
+# ---------------------------------------------------------------- dead couplers
+def _cal(ro, pe):
+    pe = {**pe, **{(b, a): e for (a, b), e in pe.items()}}
+    return pqv.Calibration(device="ibm_fake", provider="ibm", source="live", num_qubits=max(ro) + 1, readout_error=ro,
+                           pair_error=pe, coupling_edges=sorted(pe), measured_at="2026-11-28 00:00:00+00:00",
+                           fetched_at=str(pqv.calibration.utcnow()))
+
+
+def test_dead_coupler_is_never_used(monkeypatch):
+    ro = {q: 0.01 for q in range(4)}
+    cal = _cal(ro, {(0, 1): .01, (1, 2): 1.0, (2, 3): .01, (0, 3): .2})      # 1-2 is dead; 0-3 is bad but alive
+    monkeypatch.setattr(history, "resolve_calibration", lambda *a, **k: cal)
+    r = pqv.best_connected_qubits("ibm_fake", 4)
+    assert [1, 2] not in r["links"] and sorted(r["links"]) == [[0, 1], [0, 3], [2, 3]]
+    assert r["dead_couplers_excluded"] == [[1, 2]]
+    assert r["score"] == pytest.approx(0.04 + 0.01 + 0.2 + 0.01)
+
+
+def test_only_link_dead_means_no_group_across_it(monkeypatch):
+    cal = _cal({0: .01, 1: .01}, {(0, 1): 1.0})
+    monkeypatch.setattr(history, "resolve_calibration", lambda *a, **k: cal)
+    with pytest.raises(SourceUnavailable):
+        pqv.best_connected_qubits("ibm_fake", 2)
+    assert pqv.best_connected_qubits("ibm_fake", 1)["links"] == []
+
+
+def test_error_of_exactly_half_is_dead_but_just_below_is_usable(monkeypatch):
+    monkeypatch.setattr(history, "resolve_calibration", lambda *a, **k: _cal({0: .01, 1: .01}, {(0, 1): 0.5}))
+    with pytest.raises(SourceUnavailable):
+        pqv.best_connected_qubits("ibm_fake", 2)
+    monkeypatch.setattr(history, "resolve_calibration", lambda *a, **k: _cal({0: .01, 1: .01}, {(0, 1): 0.49}))
+    assert pqv.best_connected_qubits("ibm_fake", 2)["qubits"] == [0, 1]
+
+
+# ---------------------------------------------------------------- mixed-calibration snapshots
+def test_no_note_when_readout_and_pairs_agree(fake_db):
+    for f in (lambda: pqv.best_qubits("ibm_fez", 3), lambda: pqv.best_connected_qubits("ibm_fez", 3)):
+        assert f()["calibration"]["consistency_note"] is None
+
+
+def test_note_when_readout_and_pairs_are_from_different_calibrations(fake_db):
+    from datetime import datetime, timedelta, timezone
+    before = (pqv.best_qubits("ibm_fez", 3), pqv.best_connected_qubits("ibm_fez", 3))
+    old = (datetime.now(timezone.utc) - timedelta(hours=16)).isoformat()
+    fake_db.execute("UPDATE pair_snapshots SET vendor_measured_at = ?", (old,))      # pairs 13 h older than readout
+    sources.clear_cache()
+    a, b = pqv.best_qubits("ibm_fez", 3), pqv.best_connected_qubits("ibm_fez", 3)
+    c = pqv.best_qubits_for_reproducibility("ibm_fez", 3)
+    for res in (a, b, c):
+        note = res["calibration"]["consistency_note"]
+        assert "different calibrations 13.0 hours apart" in note and "live data is more consistent" in note
+    assert pqv.verify_experiment(__import__("tests.test_verify", fromlist=["bell"]).bell(), "ibm_fez").calibration["consistency_note"]
+    # the numbers themselves are not changed
+    assert a["best_qubits"] == before[0]["best_qubits"] and b["score"] == before[1]["score"] and b["qubits"] == before[1]["qubits"]
+
+
+def test_one_hour_gap_is_not_flagged():
+    cal = pqv.Calibration(device="d", provider="ibm", source="snapshot", readout_measured_at="2026-11-28 10:00:00+00:00",
+                          pair_measured_at="2026-11-28 09:10:00+00:00")
+    assert cal.consistency_note() is None
+    cal.pair_measured_at = "2026-11-28 08:50:00+00:00"
+    assert "1.2 hours apart" in cal.consistency_note()

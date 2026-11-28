@@ -133,7 +133,11 @@ print(r["qubits"], r["links"], r["score"])      # e.g. [34, 35, 36, 37, 38] [[34
 print(r["calibration"]["label"])                # source, vendor time and data age
 ```
 
-It is a beam search, so it is the best group found rather than a proof of the global optimum.
+Dead couplers (two-qubit error >= 0.5) are never used. It is a beam search, so it is the best group found rather than
+a proof of the global optimum.
+
+In snapshot mode the readout and pair rows are stored separately and can come from different calibrations. When they are
+more than 1 hour apart, `calibration["consistency_note"]` says so (the numbers are not changed); live data is consistent.
 
 ### Tolerance and memory (off by default)
 
@@ -231,8 +235,10 @@ Reproduce: `pip install -e ".[dev]" && python benchmarks/run_benchmark.py --json
   `qiskit-ionq` transpiler's *verdicts* but not its exact gate counts.
 - Built-in noise rates are representative presets, not live calibration data.
 - Live IBM/IonQ paths need your own credentials (a skipped-by-default read-only test for the real IonQ API is in
-  `tests/test_live_readonly.py`: `IONQ_API_KEY=... PQV_RUN_LIVE=1 pytest -m live tests/test_live_readonly.py`); the IonQ live parsing, the IonQ cloud-simulator call and the IonQ device
-  list are covered by mocks only (no key was available while building).
+  `tests/test_live_readonly.py`: `IONQ_API_KEY=... PQV_RUN_LIVE=1 pytest -m live tests/test_live_readonly.py`); IonQ live characterization, the IonQ cloud-simulator call, the IonQ device
+  list and budget (`/projects`), and IBM live `best_qubits` / `best_connected_qubits` / `verify_experiment` were checked
+  against the real services on 2026-11-28. **Still unverified:** the live IBM job paths, real IonQ job submission and the
+  CUDA-Q cross-check (mock-tested or untested).
 - A `GO` means the circuit passed these checks, not that it will work on hardware.
 
 ## Development

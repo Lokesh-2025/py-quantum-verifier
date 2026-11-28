@@ -69,11 +69,15 @@ def _snapshot_ibm(name: str) -> Calibration:
                       measured_at=str(parse_utc(last_cal)) if last_cal else None)
     polled: list[str] = []
 
-    for qi, prop, val, polled_at in turso.execute(
-            "SELECT qubit_index, property_name, value, polled_at FROM qubit_snapshots "
+    ro_times: list = []
+    pair_times: list = []
+    for qi, prop, val, polled_at, vendor_at in turso.execute(
+            "SELECT qubit_index, property_name, value, polled_at, vendor_measured_at FROM qubit_snapshots "
             "WHERE device_name = ? AND id IN (SELECT MAX(id) FROM qubit_snapshots "
             "WHERE device_name = ? GROUP BY qubit_index, property_name)", (name, name)):
         polled.append(polled_at)
+        if prop == "readout_error" and vendor_at:
+            ro_times.append(parse_utc(str(vendor_at)))
         if val is None:
             continue
         {"T1": cal.t1_us, "T2": cal.t2_us, "readout_error": cal.readout_error,
@@ -86,11 +90,13 @@ def _snapshot_ibm(name: str) -> Calibration:
                 d[k] = v * 1e6
 
     edges = set()
-    for q1, q2, gate, prop, val, polled_at in turso.execute(
-            "SELECT qubit1, qubit2, gate_name, property_name, value, polled_at FROM pair_snapshots "
+    for q1, q2, gate, prop, val, polled_at, vendor_at in turso.execute(
+            "SELECT qubit1, qubit2, gate_name, property_name, value, polled_at, vendor_measured_at FROM pair_snapshots "
             "WHERE device_name = ? AND gate_name = 'cz' AND id IN (SELECT MAX(id) FROM pair_snapshots "
             "WHERE device_name = ? AND gate_name = 'cz' GROUP BY qubit1, qubit2, property_name)", (name, name)):
         polled.append(polled_at)
+        if prop == "gate_error" and vendor_at:
+            pair_times.append(parse_utc(str(vendor_at)))
         k = (int(q1), int(q2))
         edges.add(k)
         if val is None:
@@ -113,6 +119,8 @@ def _snapshot_ibm(name: str) -> Calibration:
         elif prop == "gate_length":
             cal.gate1q_length_ns[(int(qi), gate)] = float(val) * (1e9 if float(val) < 1e-3 else 1.0)
 
+    cal.readout_measured_at = str(max(t for t in ro_times if t)) if any(ro_times) else None
+    cal.pair_measured_at = str(max(t for t in pair_times if t)) if any(pair_times) else None
     cal.fetched_at = str(max((parse_utc(p) for p in polled if p), default=parse_utc(ts)))
     if not cal.coupling_edges or not cal.pair_error:
         raise SourceUnavailable(f"snapshot for '{name}' has no usable two-qubit calibration")
