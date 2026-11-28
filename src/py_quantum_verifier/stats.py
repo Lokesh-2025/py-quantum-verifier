@@ -50,3 +50,27 @@ def required_shots(n_marked: int, n_qubits: int, amplification: float,
     pbar = (p0 + p1) / 2
     num = za * math.sqrt(2 * pbar * (1 - pbar)) + zb * math.sqrt(p0 * (1 - p0) + p1 * (1 - p1))
     return math.ceil((num / (p1 - p0)) ** 2)
+
+
+def _log_pmf(k: int, n: int, p: float) -> float:
+    if p <= 0.0:
+        return 0.0 if k == 0 else -math.inf
+    if p >= 1.0:
+        return 0.0 if k == n else -math.inf
+    return (math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+            + k * math.log(p) + (n - k) * math.log1p(-p))
+
+
+def binom_tail(k: int, n: int, p: float, alternative: str) -> float:
+    """Exact one-sided binomial p-value: 'less' = P(X <= k), 'greater' = P(X >= k)."""
+    rng = range(0, k + 1) if alternative == "less" else range(k, n + 1)
+    # log-sum-exp for stability
+    logs = [_log_pmf(i, n, p) for i in rng]
+    m = max(logs, default=-math.inf)
+    if m == -math.inf:
+        return 0.0
+    return min(1.0, math.exp(m) * sum(math.exp(x - m) for x in logs))
+
+
+def norm_ppf(q: float) -> float:
+    return _N.inv_cdf(q)

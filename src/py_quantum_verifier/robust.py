@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 
 from .circuits import as_circuit
-from .devices import Device, get_device
-from .native import to_native
+from .devices import Device, resolve_device
+from .native import compile_for_device
 from .simulation import noisy_counts_native
 
 
@@ -26,6 +26,8 @@ def find_robust_circuit(
     n_scoring_runs: int = 3,
     variance_penalty: float = 1.0,
     seed: int = 1234,
+    source: str = "auto",
+    max_age_hours: float = 2.0,
 ) -> dict:
     """Pick the candidate that holds up under the device's noise.
 
@@ -39,9 +41,9 @@ def find_robust_circuit(
         raise ValueError("Need at least 2 candidates to compare.")
     if not marked_bitstrings:
         raise ValueError("marked_bitstrings is required to define success.")
-    dev = get_device(device)
+    dev = resolve_device(device, source, max_age_hours=max_age_hours)
     marked = set(marked_bitstrings)
-    natives = [to_native(as_circuit(c), dev.target) for c in candidates]
+    natives = [compile_for_device(as_circuit(c), dev) for c in candidates]
 
     rows = []
     for i, nat in enumerate(natives):
@@ -60,5 +62,5 @@ def find_robust_circuit(
         "validation_warning": (f"Validation run ({validation:.2f}) differs from scoring mean "
                                f"({best['mean']:.2f}) by {drift:.0%}; winner may be less robust than scored."
                                if drift > 0.5 else None),
-        "candidates": rows, "device": dev.name,
+        "candidates": rows, "device": dev.name, "calibration": dev.provenance,
     }

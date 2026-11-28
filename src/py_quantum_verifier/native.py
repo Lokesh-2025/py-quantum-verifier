@@ -118,3 +118,47 @@ def to_simulable(native: QuantumCircuit) -> QuantumCircuit:
         else:
             out.append(inst.operation, inst.qubits, inst.clbits)
     return out
+
+
+def build_target(calibration):
+    """Qiskit Target (real coupling map + per-qubit/pair errors) from a Calibration."""
+    cached = getattr(calibration, "_target", None)
+    if cached is not None:
+        return cached
+    from qiskit.circuit import Measure
+    from qiskit.circuit.library import CZGate, RZGate, SXGate, XGate
+    from qiskit.transpiler import InstructionProperties, Target
+
+    n = calibration.num_qubits or (1 + max(max(e) for e in calibration.coupling_edges))
+    target = Target(num_qubits=n)
+    theta = Parameter("theta")
+    qs = range(n)
+    target.add_instruction(RZGate(theta), {(q,): InstructionProperties(error=0.0, duration=0.0) for q in qs})
+    for gate in (SXGate(), XGate()):
+        target.add_instruction(gate, {
+            (q,): InstructionProperties(error=calibration.gate1q_error.get((q, gate.name), 0.0),
+                                        duration=calibration.gate1q_length_ns.get((q, gate.name), 32.0) * 1e-9)
+            for q in qs})
+    target.add_instruction(CZGate(), {
+        e: InstructionProperties(error=calibration.pair_error.get(e, 0.0),
+                                 duration=calibration.pair_length_ns.get(e, 68.0) * 1e-9)
+        for e in calibration.coupling_edges})
+    target.add_instruction(Measure(), {
+        (q,): InstructionProperties(error=calibration.readout_error.get(q, 0.0)) for q in qs})
+    calibration._target = target
+    return target
+
+
+def compile_for_device(circuit: QuantumCircuit, device) -> QuantumCircuit:
+    """Translate (and, when a real coupling map is known, route) onto ``device``.
+
+    With real IBM calibration this transpiles against the device's actual
+    coupling map and per-qubit errors, so routing overhead is visible. Without
+    one (built-in presets) only basis translation is performed.
+    """
+    cal = device.calibration
+    if cal is not None and cal.coupling_edges and device.target.two_qubit_native == "cz":
+        from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+        pm = generate_preset_pass_manager(optimization_level=1, target=build_target(cal), seed_transpiler=1234)
+        return pm.run(circuit)
+    return to_native(circuit, device.target)

@@ -1,0 +1,271 @@
+"""Historical calibration data: device_history, device_profile, device_on_date, get_alerts,
+check_chip_identity, best_qubits, best_qubits_for_reproducibility, compare_devices.
+
+History lives in the shared snapshot database (read-only HTTPS). With no internet
+these raise :class:`HistoryUnavailable` — there is no built-in history to fall back to,
+and the message says so rather than returning invented data.
+"""
+from __future__ import annotations
+
+import statistics
+
+import numpy as np
+
+from . import turso
+from .calibration import parse_utc, utcnow
+from .sources import SourceUnavailable, classify, resolve_calibration
+
+
+class HistoryUnavailable(SourceUnavailable):
+    """Historical data needs the snapshot database, which could not be reached."""
+
+
+def _q(sql: str, params: tuple = ()) -> list:
+    try:
+        return turso.execute(sql, params)
+    except turso.RemoteUnavailable as e:
+        raise HistoryUnavailable(f"{e}. Historical calibration data has no offline fallback.") from e
+
+
+def _name(device: str) -> str:
+    provider, canon = classify(device)
+    if provider not in ("ibm", "ionq"):
+        raise ValueError(f"'{device}' is not a real IBM/IonQ device name (history exists only for real devices)")
+    return canon
+
+
+_SNAPSHOT_SRC = "snapshot database (shared calibration history)"
+
+
+def device_history(device: str, days: int = 7) -> dict:
+    """Calibration snapshots over the last ``days`` days."""
+    name = _name(device)
+    cols = ["ts", "num_qubits", "operational", "pending_jobs", "avg_cx_error", "avg_readout_error",
+            "median_t1_us", "median_t2_us", "qubit_yield_fraction", "day_of_week", "hour_utc",
+            "processor_family", "backend_version", "last_calibration_dt", "clops_h",
+            "quantum_volume", "avg_2q_gate_duration_ns", "avg_prob_meas0_prep1", "avg_prob_meas1_prep0"]
+    rows = _q(f"SELECT {', '.join(cols)} FROM device_snapshots WHERE name = ? "
+              "AND ts >= datetime('now', ? || ' days') ORDER BY ts ASC", (name, f"-{days}"))
+    return {"device": name, "days": days, "source": _SNAPSHOT_SRC,
+            "snapshots": [dict(zip(cols, r)) for r in rows]}
+
+
+def device_profile(device: str) -> dict:
+    """Most recent complete hardware profile (prefers the latest full calibration row)."""
+    name = _name(device)
+    rows = _q("SELECT * FROM device_snapshots WHERE name = ? AND last_calibration_dt IS NOT NULL "
+              "ORDER BY ts DESC LIMIT 1", (name,)) or _q(
+        "SELECT * FROM device_snapshots WHERE name = ? ORDER BY ts DESC LIMIT 1", (name,))
+    if not rows:
+        raise SourceUnavailable(f"No snapshot found for '{name}'.")
+    cols = turso.columns("device_snapshots")
+    return {**dict(zip(cols, rows[0])), "source": _SNAPSHOT_SRC}
+
+
+def device_on_date(device: str, date: str) -> dict:
+    """Historical stats for one past date (YYYY-MM-DD, UTC)."""
+    name = _name(device)
+    rows = _q("SELECT ts, operational, pending_jobs, avg_cx_error, avg_readout_error FROM device_snapshots "
+              "WHERE name = ? AND date(ts) = ? ORDER BY ts ASC", (name, date))
+    if not rows:
+        return {"device": name, "date": date, "found": False, "source": _SNAPSHOT_SRC,
+                "note": "No snapshots found for this device on this date."}
+
+    def avg(i):
+        vals = [r[i] for r in rows if r[i] is not None]
+        return round(sum(vals) / len(vals), 5) if vals else None
+
+    return {"device": name, "date": date, "found": True, "source": _SNAPSHOT_SRC,
+            "snapshots_that_day": len(rows), "first_snapshot": rows[0][0], "last_snapshot": rows[-1][0],
+            "avg_pending_jobs": avg(2), "avg_cx_error": avg(3), "avg_readout_error": avg(4)}
+
+
+_ALERT_SQL = """
+WITH ranked AS (
+    SELECT name, ts, median_t1_us, median_t2_us, avg_cx_error, avg_readout_error,
+        LAG(median_t1_us) OVER (PARTITION BY name ORDER BY ts) AS prev_t1,
+        LAG(median_t2_us) OVER (PARTITION BY name ORDER BY ts) AS prev_t2,
+        LAG(avg_cx_error) OVER (PARTITION BY name ORDER BY ts) AS prev_cx,
+        LAG(avg_readout_error) OVER (PARTITION BY name ORDER BY ts) AS prev_ro
+    FROM device_snapshots WHERE ts >= datetime('now', ? || ' days') {name_filter}
+)
+SELECT name, ts, median_t1_us, prev_t1, median_t2_us, prev_t2, avg_cx_error, prev_cx, avg_readout_error, prev_ro
+FROM ranked
+WHERE (prev_t1 IS NOT NULL AND prev_t1 > 0 AND (prev_t1 - median_t1_us) / prev_t1 > 0.20)
+   OR (prev_t2 IS NOT NULL AND prev_t2 > 0 AND (prev_t2 - median_t2_us) / prev_t2 > 0.20)
+   OR (prev_cx IS NOT NULL AND prev_cx > 0 AND (avg_cx_error - prev_cx) / prev_cx > 0.20)
+   OR (prev_ro IS NOT NULL AND prev_ro > 0 AND (avg_readout_error - prev_ro) / prev_ro > 0.20)
+ORDER BY ts DESC LIMIT 100
+"""
+
+
+def get_alerts(device: str = "", days: int = 7) -> dict:
+    """Calibration drift alerts: T1/T2 drops and cx/readout-error spikes of more than 20% between snapshots."""
+    params: list = [f"-{max(1, int(days))}"]
+    name_filter = ""
+    if device:
+        name_filter = "AND name = ?"
+        params.append(_name(device))
+    rows = _q(_ALERT_SQL.format(name_filter=name_filter), tuple(params))
+    alerts = []
+    for name, ts, t1, p_t1, t2, p_t2, cx, p_cx, ro, p_ro in rows:
+        if p_t1 and p_t1 > 0 and (p_t1 - t1) / p_t1 > 0.20:
+            alerts.append({"ts": ts, "device": name, "type": "t1_drop",
+                           "message": f"{name} T1 dropped {round((p_t1 - t1) / p_t1 * 100, 1)}%"})
+        if p_t2 and p_t2 > 0 and (p_t2 - t2) / p_t2 > 0.20:
+            alerts.append({"ts": ts, "device": name, "type": "t2_drop",
+                           "message": f"{name} T2 dropped {round((p_t2 - t2) / p_t2 * 100, 1)}%"})
+        if p_cx and p_cx > 0 and (cx - p_cx) / p_cx > 0.20:
+            alerts.append({"ts": ts, "device": name, "type": "cx_error_spike",
+                           "message": f"{name} cx_error spiked {round((cx - p_cx) / p_cx * 100, 1)}%"})
+        if p_ro and p_ro > 0 and (ro - p_ro) / p_ro > 0.20:
+            alerts.append({"ts": ts, "device": name, "type": "readout_error_spike",
+                           "message": f"{name} readout_error spiked {round((ro - p_ro) / p_ro * 100, 1)}%"})
+    alerts.sort(key=lambda a: a["ts"], reverse=True)
+    out = {"source": _SNAPSHOT_SRC, "period_days": days, "alerts": alerts}
+    out["total"] = len(alerts)
+    if not alerts:
+        out["message"] = f"No alerts in the last {days} day(s)"
+    return out
+
+
+def _fingerprint(name: str, as_of: str | None = None) -> dict:
+    cutoff = as_of or "9999-12-31"
+    vals: dict[int, dict] = {}
+    for prop in ("T1", "T2", "readout_error"):
+        for qi, v in _q(
+                "SELECT qubit_index, value FROM qubit_snapshots WHERE device_name = ? AND property_name = ? "
+                "AND vendor_measured_at <= ? AND id IN (SELECT MAX(id) FROM qubit_snapshots WHERE device_name = ? "
+                "AND property_name = ? AND vendor_measured_at <= ? GROUP BY qubit_index)",
+                (name, prop, cutoff, name, prop, cutoff)):
+            vals.setdefault(int(qi), {})[prop.lower()] = v
+    errs: dict[int, list] = {}
+    for q1, q2, v in _q(
+            "SELECT qubit1, qubit2, value FROM pair_snapshots WHERE device_name = ? AND property_name = 'gate_error' "
+            "AND vendor_measured_at <= ? AND id IN (SELECT MAX(id) FROM pair_snapshots WHERE device_name = ? "
+            "AND property_name = 'gate_error' AND vendor_measured_at <= ? GROUP BY qubit1, qubit2)",
+            (name, cutoff, name, cutoff)):
+        errs.setdefault(int(q1), []).append(v)
+        errs.setdefault(int(q2), []).append(v)
+    for q, e in errs.items():
+        vals.setdefault(q, {})["avg_gate_error"] = sum(e) / len(e)
+    return vals
+
+
+def _spearman(a, b) -> float:
+    ra = np.argsort(np.argsort(a)).astype(float)
+    rb = np.argsort(np.argsort(b)).astype(float)
+    if ra.std() == 0 or rb.std() == 0:
+        return float("nan")
+    return float(np.corrcoef(ra, rb)[0, 1])
+
+
+def check_chip_identity(device: str, compare_days_back: int = 7) -> dict:
+    """Detect a silent hardware swap / qubit relabeling via per-qubit fingerprint correlation."""
+    from datetime import timedelta
+    name = _name(device)
+    earliest = _q("SELECT MIN(vendor_measured_at) FROM qubit_snapshots WHERE device_name = ?", (name,))[0][0]
+    if not earliest:
+        return {"error": f"No per-qubit history for '{name}' yet.", "source": _SNAPSHOT_SRC}
+    ref_date = (utcnow() - timedelta(days=compare_days_back)).isoformat()
+    cur, ref = _fingerprint(name), _fingerprint(name, ref_date)
+    if len(ref) < 5:
+        return {"error": f"Not enough history {compare_days_back} days back to compare "
+                         f"(only {len(ref)} qubits found). Earliest data: {earliest}.", "source": _SNAPSHOT_SRC}
+    common = sorted(set(cur) & set(ref))
+    per_property = {}
+    for prop in ("t1", "t2", "readout_error", "avg_gate_error"):
+        pairs = [(cur[q][prop], ref[q][prop]) for q in common if prop in cur.get(q, {}) and prop in ref.get(q, {})]
+        if len(pairs) < 5:
+            continue
+        corr = _spearman([p[0] for p in pairs], [p[1] for p in pairs])
+        if corr == corr:
+            per_property[prop] = {"raw_correlation": round(corr, 4), "n_qubits": len(pairs)}
+    if not per_property:
+        return {"error": "No overlapping properties with enough data to compare.", "source": _SNAPSHOT_SRC}
+    avg = sum(p["raw_correlation"] for p in per_property.values()) / len(per_property)
+    threshold = 0.5
+    return {"device": name, "compare_days_back": compare_days_back, "reference_earliest_available": earliest,
+            "per_property": per_property, "avg_raw_correlation": round(avg, 4), "threshold_used": threshold,
+            "verdict": "consistent" if avg >= threshold else "possible_hardware_change_or_insufficient_data",
+            "source": _SNAPSHOT_SRC,
+            "caveat": "Fixed provisional threshold (0.5 raw Spearman correlation), not an empirically "
+                      "calibrated one. Treat a borderline result as inconclusive."}
+
+
+def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours: float = 2.0) -> dict:
+    """Best ``n`` qubits by readout error + best two-qubit-gate error (lower is better).
+
+    Needs per-qubit calibration, i.e. live (token) or snapshot data; there are no
+    built-in per-qubit numbers, so this raises SourceUnavailable otherwise.
+    """
+    name = _name(device)
+    cal = resolve_calibration(name, source, max_age_hours=max_age_hours)
+    if cal is None or cal.provider != "ibm" or not cal.readout_error:
+        from .sources import last_fallback_reason
+        raise SourceUnavailable(f"per-qubit calibration for '{name}' is not available "
+                                f"({last_fallback_reason(name) or 'no per-qubit data'}).")
+    n = min(n, cal.num_qubits or len(cal.readout_error))
+    best_cx: dict[int, float] = {}
+    for (a, b), err in cal.pair_error.items():
+        for q in (a, b):
+            best_cx[q] = min(err, best_cx.get(q, 1.0))
+    data = []
+    for q in sorted(cal.readout_error):
+        ro, cx = cal.readout_error.get(q), best_cx.get(q)
+        t1, t2 = cal.t1_us.get(q), cal.t2_us.get(q)
+        data.append({"qubit": q, "score": round((ro if ro is not None else 1.0) + (cx if cx is not None else 1.0), 6),
+                     "readout_error": round(ro, 5) if ro is not None else None,
+                     "best_cx_error": round(cx, 5) if cx is not None else None,
+                     "t1_us": round(t1, 1) if t1 is not None else None,
+                     "t2_us": round(t2, 1) if t2 is not None else None})
+    data.sort(key=lambda d: d["score"])
+    top = data[:n]
+    idx = {d["qubit"] for d in top}
+    links = [[a, b] for a, b in (cal.coupling_edges or []) if a in idx and b in idx]
+    warn = None
+    if cal.coupling_edges and len(links) < n - 1:
+        warn = (f"WARNING: the top {n} qubits by score are NOT all connected on {name}'s coupling map. "
+                f"Only {len(links)} direct links found.")
+    return {"device": name, "n": n, "scoring": "readout_error + best_cx_error (lower = better)",
+            "best_qubits": top, "connectivity": {"direct_links_between_top_qubits": links, "warning": warn},
+            "calibration": cal.summary()}
+
+
+def best_qubits_for_reproducibility(device: str, n: int = 5, min_history: int = 3, *,
+                                    source: str = "auto", max_age_hours: float = 2.0) -> dict:
+    """Like best_qubits, plus a penalty for qubits whose own T1 history is volatile."""
+    name = _name(device)
+    base = best_qubits(name, n=10_000, source=source, max_age_hours=max_age_hours)
+    history: dict[int, list] = {}
+    for qi, val in _q("SELECT qubit_index, value FROM qubit_snapshots WHERE device_name = ? AND property_name = 'T1' "
+                      "ORDER BY qubit_index, vendor_measured_at", (name,)):
+        history.setdefault(int(qi), []).append(val)
+    scored = []
+    for q in base["best_qubits"]:
+        h = history.get(q["qubit"], [])
+        if len(h) >= min_history and statistics.mean(h) > 0:
+            cv, low = statistics.stdev(h) / statistics.mean(h), False
+        else:
+            cv, low = None, True
+        scored.append({**q, "t1_history_n": len(h),
+                       "t1_coefficient_of_variation": round(cv, 4) if cv is not None else None,
+                       "stability_adjusted_score": round(q["score"] + (cv or 0.0), 6), "low_confidence": low})
+    scored.sort(key=lambda d: d["stability_adjusted_score"])
+    return {"device": name, "n": n,
+            "scoring": "readout_error + best_cx_error + T1 coefficient-of-variation (lower = better and more stable)",
+            "best_qubits_for_reproducibility": scored[:n], "calibration": base["calibration"],
+            "note": f"low_confidence=true means fewer than {min_history} historical T1 readings exist for "
+                    "that qubit; its stability is unproven, not assumed good."}
+
+
+def compare_devices(sort_by: str = "cx_error") -> dict:
+    """Latest snapshot for every tracked IBM device, ranked."""
+    rows = _q("SELECT name, num_qubits, operational, pending_jobs, avg_cx_error, avg_readout_error, median_t1_us, ts "
+              "FROM device_snapshots WHERE id IN (SELECT MAX(id) FROM device_snapshots WHERE provider = 'ibm' "
+              "AND avg_cx_error IS NOT NULL GROUP BY name)")
+    cols = ["name", "num_qubits", "operational", "pending_jobs", "avg_cx_error", "avg_readout_error", "median_t1_us", "ts"]
+    devs = [dict(zip(cols, r)) for r in rows]
+    key = {"cx_error": "avg_cx_error", "readout_error": "avg_readout_error", "queue": "pending_jobs"}.get(sort_by, "avg_cx_error")
+    devs.sort(key=lambda d: (d[key] is None, d[key]))
+    return {"sorted_by": sort_by, "source": _SNAPSHOT_SRC, "devices": devs}
