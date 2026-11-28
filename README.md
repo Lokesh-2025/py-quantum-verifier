@@ -108,7 +108,7 @@ from py_quantum_verifier import (verify_experiment, falsify_claim, find_robust_c
 | Verification | `verify_experiment`, `falsify_claim`, `find_robust_circuit`, `gate_synthesis_check`, `semantic_check`, `topology_check`, `diff_compilers`, `analyze_circuit_gradients` |
 | Pipeline checks | `ground_truth_check`, `ground_truth_significance_test` (TOST), `required_shots_check`, `detect_reversed_bitstring_convention`, `detect_suspicious_register_mapping`, `detect_stale_job_result`, `holm_bonferroni_adjust`, `aggregate_significance` / `correct_for_multiple_comparisons`, `check_taxonomy` |
 | Stabilizer / templates | `verify_stabilizer_circuit`, `verify_stabilizer_hardware_result`, `classical_reduction_check`, `run_ghz_parity_check`, `run_graph_coloring_search` |
-| Devices & history | `resolve_device`, `get_device_details`, `best_qubits`, `best_qubits_for_reproducibility`, `device_history`, `device_profile`, `device_on_date`, `get_alerts`, `check_chip_identity`, `compare_devices`, `queue_status` |
+| Devices & history | `resolve_device`, `get_device_details`, `best_qubits`, `best_connected_qubits`, `best_qubits_for_reproducibility`, `device_history`, `device_profile`, `device_on_date`, `get_alerts`, `check_chip_identity`, `compare_devices`, `queue_status` |
 | Backend choice & cost | `find_optimal_backend`, `route_job`, `estimate_runtime`, `estimate_ionq_cost`, `estimate_ionq_gates` |
 | Tolerance & memory | `recommend_tolerance`, `estimate_tolerance_band`, `memory.enable(path)`, `memory_summary`, `verdict_track_record`, `shadow_mode_disagreement_log`, `tolerance_v2_disagreement_log` |
 | Accounts & jobs | `ibm_account_check`, `ionq_account_check`, `ionq_preflight`, `submit_job`, `job_status`, `job_results`, `sync_memory_for_job`, `cancel_job`, `list_jobs` |
@@ -118,6 +118,22 @@ from py_quantum_verifier import (verify_experiment, falsify_claim, find_robust_c
 `circuit` is a `QuantumCircuit` or an OpenQASM 2/3 string. `Verdict` has `.status` (`"GO"`/`"BLOCK"`), `.reason`,
 `.checks` (every stage's raw result), `.metrics` and `.calibration`. History functions need the snapshot database and raise
 `HistoryUnavailable` without internet (there is nothing offline to fall back to).
+
+### Picking qubits: `best_connected_qubits`
+
+`best_qubits` ranks qubits one by one, so the top few can be scattered across the chip. `best_connected_qubits` returns
+the best group of `n` qubits that is **connected on the real coupling map**, scored by their readout errors plus the
+two-qubit errors of the `n - 1` links the group needs (lower is better). It uses live data with keys, otherwise the
+snapshot's pair data, and raises `SourceUnavailable` if there is no per-qubit data (e.g. IonQ, or offline).
+
+```python
+from py_quantum_verifier import best_connected_qubits
+r = best_connected_qubits("ibm_fez", 5)
+print(r["qubits"], r["links"], r["score"])      # e.g. [34, 35, 36, 37, 38] [[34, 35], [35, 36], ...] 0.0912
+print(r["calibration"]["label"])                # source, vendor time and data age
+```
+
+It is a beam search, so it is the best group found rather than a proof of the global optimum.
 
 ### Tolerance and memory (off by default)
 
@@ -214,7 +230,8 @@ Reproduce: `pip install -e ".[dev]" && python benchmarks/run_benchmark.py --json
 - The "buggy compiler" is emulated (`Device.with_native_equivalences(direct_rzz=False)`); it matches the real
   `qiskit-ionq` transpiler's *verdicts* but not its exact gate counts.
 - Built-in noise rates are representative presets, not live calibration data.
-- Live IBM/IonQ paths need your own credentials; the IonQ live parsing, the IonQ cloud-simulator call and the IonQ device
+- Live IBM/IonQ paths need your own credentials (a skipped-by-default read-only test for the real IonQ API is in
+  `tests/test_live_readonly.py`: `IONQ_API_KEY=... PQV_RUN_LIVE=1 pytest -m live tests/test_live_readonly.py`); the IonQ live parsing, the IonQ cloud-simulator call and the IonQ device
   list are covered by mocks only (no key was available while building).
 - A `GO` means the circuit passed these checks, not that it will work on hardware.
 
@@ -224,6 +241,7 @@ Reproduce: `pip install -e ".[dev]" && python benchmarks/run_benchmark.py --json
 pip install -e ".[dev]"
 pytest                          # offline; network tests are skipped
 PQV_RUN_NETWORK=1 pytest tests/test_network.py   # optional: hits the public snapshot database
+IONQ_API_KEY=... PQV_RUN_LIVE=1 pytest -m live tests/test_live_readonly.py   # optional: read-only, your own key
 ```
 
 MIT licensed.

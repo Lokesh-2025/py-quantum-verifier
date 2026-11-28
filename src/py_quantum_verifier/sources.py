@@ -218,10 +218,32 @@ def _live_ibm(name: str) -> Calibration:
     return calibration_from_properties(name, props, list(cmap.get_edges()) if cmap is not None else None)
 
 
+IONQ_API = "https://api.ionq.co/v0.3"
+
+
+def ionq_url(path: str) -> str:
+    """Full IonQ API address. Absolute URLs are used as given; relative paths (what IonQ returns, e.g.
+    ``/characterizations/<id>``) need the ``/v0.3`` version prefix, without which the API answers 401."""
+    if path.startswith(("http://", "https://")):
+        return path
+    return IONQ_API + "/" + path.lstrip("/")
+
+
+def _parse_ionq_date(v):
+    """IonQ characterization ``date``: epoch seconds, or an ISO string. Returns a UTC string or None."""
+    if v in (None, ""):
+        return None
+    try:
+        return str(datetime.fromtimestamp(float(v), tz=timezone.utc))
+    except (TypeError, ValueError):
+        dt = parse_utc(str(v))
+        return str(dt) if dt else None
+
+
 def _live_ionq(name: str) -> Calibration:
     import requests
     h = {"Authorization": "apiKey " + env("IONQ_API_KEY")}
-    r = requests.get("https://api.ionq.co/v0.3/backends", headers=h, timeout=15)
+    r = requests.get(ionq_url("/backends"), headers=h, timeout=15)
     r.raise_for_status()
     entry = next((b for b in r.json() if b.get("backend", b.get("name")) == name), None)
     if entry is None:
@@ -230,7 +252,12 @@ def _live_ionq(name: str) -> Calibration:
                       status=entry.get("status"), num_qubits=entry.get("qubits"))
     url = entry.get("characterization_url")
     if url:
-        c = requests.get(url if url.startswith("http") else f"https://api.ionq.co{url}", headers=h, timeout=15).json()
+        cr = requests.get(ionq_url(url), headers=h, timeout=15)
+        try:
+            cr.raise_for_status()
+        except Exception as e:
+            raise SourceUnavailable(f"IonQ characterization request failed for '{name}': {e}") from e
+        c = cr.json()
         fid = c.get("fidelity", {})
         mean = lambda k: (fid.get(k) or {}).get("mean")  # noqa: E731
         if mean("2q") is not None:
@@ -239,8 +266,7 @@ def _live_ionq(name: str) -> Calibration:
             cal.p1 = max(0.0, 1 - float(mean("1q")))
         if mean("spam") is not None:
             cal.readout = max(0.0, 1 - float(mean("spam")))
-        if c.get("date"):
-            cal.measured_at = str(datetime.fromtimestamp(int(c["date"]), tz=timezone.utc))
+        cal.measured_at = _parse_ionq_date(c.get("date"))
     if cal.p2 is None:
         raise SourceUnavailable(f"IonQ backend '{name}' returned no characterization data")
     return cal

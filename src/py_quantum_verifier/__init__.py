@@ -15,7 +15,7 @@ from .devices import Device, NoiseSpec, get_device, list_devices, resolve_device
 from .falsify import FalsificationReport, build_control_circuit, falsify_claim
 from .gradients import analyze_circuit_gradients
 from .history import (
-    HistoryUnavailable, audit_calibration_telemetry, best_qubits, best_qubits_for_reproducibility, check_chip_identity, compare_devices,
+    HistoryUnavailable, audit_calibration_telemetry, best_connected_qubits, best_qubits, best_qubits_for_reproducibility, check_chip_identity, compare_devices,
     device_history, device_on_date, device_profile, get_alerts, get_device_details, queue_status, route_job,
 )
 from .intelligence import estimate_tolerance_band, recommend_tolerance
@@ -48,7 +48,7 @@ __all__ = [
     "analyze_circuit_gradients", "diff_compilers", "Verdict", "FalsificationReport",
     # devices & data
     "Calibration", "Device", "NoiseSpec", "get_device", "resolve_device", "list_devices", "SourceUnavailable", "HistoryUnavailable",
-    "best_qubits", "best_qubits_for_reproducibility", "device_history", "device_profile", "device_on_date",
+    "best_qubits", "best_connected_qubits", "best_qubits_for_reproducibility", "device_history", "device_profile", "device_on_date",
     "get_alerts", "check_chip_identity", "compare_devices",
     # tolerance & memory
     "recommend_tolerance", "estimate_tolerance_band", "memory", "memory_summary", "verdict_track_record",

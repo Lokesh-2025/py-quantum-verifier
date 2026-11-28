@@ -144,3 +144,35 @@ Judgment calls made while bringing this library to functional parity with the re
     show "Other"); SPDX `license = "MIT"`, classifiers, keywords and URLs completed. Author: Lokesh Pullakandam only.
 38. **Not verified here:** the IonQ cloud-simulator call, the live IonQ device parsing (both mock-tested; no key),
     and `.env` loading against a real user environment beyond the unit tests.
+
+## IonQ live fixes and `best_connected_qubits`
+
+39. **Bug (found in a live test with real keys): wrong IonQ characterization URL.** `_live_ionq` built
+    `https://api.ionq.co` + `characterization_url`, but IonQ returns a relative path (`/characterizations/<id>`) and
+    needs the version prefix; without it the API answers 401 and `source="live"` for IonQ always raised "returned no
+    characterization data". Fixed through one helper, `sources.ionq_url()`: absolute URLs are used as given, relative
+    paths get `https://api.ionq.co/v0.3`. Every IonQ request now goes through it (backends, characterization, projects,
+    device list/compare); a test fails if any address lacks `/v0.3/`. The device list and compare already prefixed
+    correctly; `_live_ionq` was the only broken call site.
+40. **A failed characterization request is now reported as such** (`SourceUnavailable: ...characterization request
+    failed...` with the HTTP error) instead of being swallowed into "no characterization data", which hid the 401.
+    `ionq_compare_devices` records a per-device `characterization_error` rather than silently leaving fidelities empty.
+41. **The characterization `date` accepts epoch seconds or an ISO string** (the code assumed epoch only; the real shape
+    of that field was only partly known).
+42. **Re-checked against the real shapes** (`/backends`: `backend`, `status`, `qubits`, `characterization_url`,
+    `average_queue_time`; characterization: `date`, `fidelity.{1q,2q,spam}.mean`, `timing`): the field names used by
+    `_live_ionq`, `ionq_devices`, `ionq_compare_devices`, `ionq_account_check` and the cloud-simulator path match. The
+    `/projects` response (`quotaLimit`, `quotaUsage`, `allowedTargets`) is unchanged from the reference and still only
+    mock-tested. Tests use these shapes with a fake API that returns 401 for any address without `/v0.3`.
+43. **`best_connected_qubits(device, n)`**: best *connected* group of `n` qubits. "Links used inside the group" is
+    defined as the `n - 1` links of the minimum spanning tree of the links inside the group (what a circuit over the
+    group needs), not every link, so denser groups are not penalised for having extra, unused links. Score = sum of
+    readout errors + those links' two-qubit errors (undirected; the lower of the two directions). Search is a beam search
+    (width 24), so it returns the best group found, not a proof of the optimum; links without error data are not used.
+    IBM-style per-qubit data only (live or snapshot); otherwise `SourceUnavailable`, like `best_qubits`.
+44. **`best_qubits` is unchanged except its connectivity warning**, which now points to `best_connected_qubits`. The
+    old warning counted directed links, so a scattered group could slip past it; it now checks whether the group is
+    actually connected.
+45. **Read-only live test** `tests/test_live_readonly.py` (marker `live`, needs `PQV_RUN_LIVE=1` and your own
+    `IONQ_API_KEY`): reads an available QPU's calibration with `source="live"`, ranks devices, and runs one circuit on
+    IonQ's cloud *simulator*. It never submits to a QPU and writes nothing. Not run here (no key).

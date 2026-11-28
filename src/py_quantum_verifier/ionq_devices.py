@@ -11,9 +11,8 @@ from datetime import datetime, timezone
 from . import turso
 from ._env import env
 from .calibration import parse_utc, utcnow
-from .sources import DEFAULT_MAX_AGE_HOURS, SourceUnavailable
+from .sources import DEFAULT_MAX_AGE_HOURS, SourceUnavailable, ionq_url
 
-_API = "https://api.ionq.co/v0.3"
 
 
 def _http(http_get):
@@ -30,7 +29,7 @@ def _live_backends(http_get) -> list[dict]:
     get = _http(http_get)
     h = {"Authorization": f"apiKey {key}"}
     try:
-        r = get(f"{_API}/backends", h)
+        r = get(ionq_url("/backends"), h)
         r.raise_for_status()
         return r.json()
     except Exception as e:
@@ -109,10 +108,12 @@ def ionq_compare_devices(*, source: str = "auto", max_age_hours: float = DEFAULT
                 continue
             url = b["characterization_url"]
             try:
-                resp = get(url if url.startswith("http") else f"{_API}{url}", h)
-                char = resp.json() if getattr(resp, "status_code", 200) == 200 else {}
-            except Exception:
-                char = {}
+                resp = get(ionq_url(url), h)
+                if getattr(resp, "status_code", 200) != 200:
+                    raise RuntimeError(f"HTTP {resp.status_code}")
+                char = resp.json()
+            except Exception as e:
+                char = {"_error": str(e)}
             fid, timing = char.get("fidelity", {}), char.get("timing", {})
             devices.append({"name": name, "location": b.get("location"), "qubits": b.get("qubits"),
                             "queue_time_minutes": b.get("average_queue_time"),
@@ -120,7 +121,8 @@ def ionq_compare_devices(*, source: str = "auto", max_age_hours: float = DEFAULT
                             "one_qubit_fidelity_mean": (fid.get("1q") or {}).get("mean"),
                             "spam_fidelity_mean": (fid.get("spam") or {}).get("mean"),
                             "t1_seconds": timing.get("t1"), "t2_seconds": timing.get("t2"),
-                            "two_qubit_gate_seconds": timing.get("2q")})
+                            "two_qubit_gate_seconds": timing.get("2q"),
+                            **({"characterization_error": char["_error"]} if "_error" in char else {})})
     else:
         devices = [{k: v for k, v in d.items() if k != "snapshot_ts"} for d in payload
                    if d["status"] == "available" and "simulator" not in d["name"].lower()]

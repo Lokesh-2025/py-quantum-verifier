@@ -56,3 +56,4 @@ include = ["src", "tests", "benchmarks", "README.md", "DECISIONS.md", "LICENSE",
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: read-only checks against the real IonQ API; need PQV_RUN_LIVE=1 and your own IONQ_API_KEY"]

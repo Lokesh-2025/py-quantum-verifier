@@ -224,11 +224,100 @@ def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours:
     idx = {d["qubit"] for d in top}
     links = [[a, b] for a, b in (cal.coupling_edges or []) if a in idx and b in idx]
     warn = None
-    if cal.coupling_edges and len(links) < n - 1:
+    und = {(min(a, b), max(a, b)) for a, b in links}
+    comp = {q: q for q in idx}
+
+    def _root(x):
+        while comp[x] != x:
+            x = comp[x]
+        return x
+    for a, b in und:
+        comp[_root(a)] = _root(b)
+    connected = len({_root(q) for q in idx}) <= 1
+    if cal.coupling_edges and not connected:
         warn = (f"WARNING: the top {n} qubits by score are NOT all connected on {name}'s coupling map. "
-                f"Only {len(links)} direct links found.")
+                f"Only {len(und)} direct link(s) between them. Use best_connected_qubits() to get the best group that IS connected.")
     return {"device": name, "n": n, "scoring": "readout_error + best_cx_error (lower = better)",
             "best_qubits": top, "connectivity": {"direct_links_between_top_qubits": links, "warning": warn},
+            "calibration": cal.summary()}
+
+
+def _group_cost(group, ro, edge_err):
+    """(score, tree_links, all_links): readout of the qubits + a minimum spanning tree of the links inside the group
+    (the n-1 links a circuit over the group needs). None if the group is not connected by links with known error."""
+    inside = sorted((e, a, b) for (a, b), e in edge_err.items() if a in group and b in group)
+    parent = {q: q for q in group}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    tree = []
+    for e, a, b in inside:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            tree.append((e, a, b))
+    if len(tree) != len(group) - 1:
+        return None
+    return sum(ro[q] for q in group) + sum(e for e, _, _ in tree), tree, inside
+
+
+def best_connected_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours: float = 6.0,
+                          beam_width: int = 24) -> dict:
+    """The best group of ``n`` qubits that is *connected* on the real coupling map.
+
+    Score (lower is better) = sum of the group's readout errors + the two-qubit errors of the links the group needs
+    (a minimum spanning tree of the links inside it, ``n - 1`` links). Found by beam search over connected groups, so
+    it is the best group found, not a proof of the global optimum. Uses live data with keys, else the snapshot's
+    pair data; raises :class:`SourceUnavailable` when there is no per-qubit/pair data (like :func:`best_qubits`).
+    """
+    name = _name(device)
+    cal = resolve_calibration(name, source, max_age_hours=max_age_hours)
+    if cal is None or cal.provider != "ibm" or not cal.readout_error or not cal.pair_error:
+        from .sources import last_fallback_reason
+        raise SourceUnavailable(f"per-qubit and coupling calibration for '{name}' is not available "
+                                f"({last_fallback_reason(name) or 'no per-qubit data'}).")
+    if n < 1:
+        raise ValueError("n must be at least 1")
+    ro = {q: e for q, e in cal.readout_error.items() if e is not None}
+    edge_err: dict[tuple[int, int], float] = {}
+    for (a, b), e in cal.pair_error.items():
+        if a in ro and b in ro:
+            k = (min(a, b), max(a, b))
+            edge_err[k] = min(e, edge_err.get(k, 1.0))
+    nbrs: dict[int, set] = {}
+    for a, b in edge_err:
+        nbrs.setdefault(a, set()).add(b)
+        nbrs.setdefault(b, set()).add(a)
+    if n > 1 and not edge_err:
+        raise SourceUnavailable(f"no usable two-qubit link data for '{name}'")
+    if n > len(ro):
+        raise ValueError(f"{name} has only {len(ro)} qubits with calibration data")
+    beam = {frozenset([q]): (ro[q], [], []) for q in ro}
+    beam = dict(sorted(beam.items(), key=lambda kv: kv[1][0])[:beam_width * 4])
+    for _ in range(n - 1):
+        nxt: dict = {}
+        for grp in beam:
+            for c in {x for q in grp for x in nbrs.get(q, ())} - grp:
+                g2 = grp | {c}
+                if g2 not in nxt:
+                    cost = _group_cost(g2, ro, edge_err)
+                    if cost:
+                        nxt[g2] = cost
+        if not nxt:
+            raise SourceUnavailable(f"no connected group of {n} qubits found on '{name}'")
+        beam = dict(sorted(nxt.items(), key=lambda kv: kv[1][0])[:beam_width])
+    group, (score, tree, inside) = min(beam.items(), key=lambda kv: kv[1][0])
+    return {"device": name, "n": n, "qubits": sorted(group),
+            "links": [[a, b] for _, a, b in sorted((e, a, b) for e, a, b in tree)],
+            "links_error": {f"{a}-{b}": round(e, 5) for e, a, b in tree},
+            "all_links_inside_group": [[a, b] for _, a, b in inside],
+            "readout_errors": {q: round(ro[q], 5) for q in sorted(group)},
+            "score": round(score, 6),
+            "scoring": "sum(readout_error) + two-qubit error of the n-1 links needed (lower = better); "
+                       f"beam search (width {beam_width}), best group found",
             "calibration": cal.summary()}
 
 

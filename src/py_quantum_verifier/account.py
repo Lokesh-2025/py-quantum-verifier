@@ -5,7 +5,7 @@ from ._env import env
 
 import os
 
-from .sources import SourceUnavailable
+from .sources import SourceUnavailable, ionq_url
 
 
 def _ibm_service():
@@ -42,7 +42,7 @@ def ionq_account_check(http_get=None) -> dict:
     if http_get is None:
         import requests
         http_get = lambda url, headers: requests.get(url, headers=headers, timeout=15)  # noqa: E731
-    resp = http_get("https://api.ionq.co/v0.3/projects", {"Authorization": f"apiKey {key}"})
+    resp = http_get(ionq_url("/projects"), {"Authorization": f"apiKey {key}"})
     resp.raise_for_status()
     out = []
     for p in resp.json().get("projects", []):
