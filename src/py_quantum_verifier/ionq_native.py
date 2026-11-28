@@ -16,7 +16,7 @@ from qiskit import QuantumCircuit
 
 from ._env import env
 from .circuits import normalize_counts
-from .native import NativeTarget, _expand_rzz, _split_large_zz
+from .native import NativeTarget, _split_large_zz
 from .sources import SourceUnavailable
 
 _OFFLINE_TOKEN = "offline-transpile-only"   # building a backend object never contacts IonQ
@@ -78,6 +78,29 @@ def native_backend(device_name: str, api_key: str | None = None):
     return _native_cache[ck]
 
 
+def _opaque_rzz(circuit: QuantumCircuit) -> QuantumCircuit:
+    """Replace each ``rzz`` by a gate named ``rzz_unpatched`` that only has the generic ``cx.rz.cx`` definition.
+
+    That is what a compiler without the direct rzz->zz rule falls back to at the *translation* stage; keeping it
+    opaque until then stops the earlier optimisation passes from merging neighbouring chunks, so the vendor's real
+    transpiler produces the same inflated output as the unpatched toolchain. No global Qiskit state is touched.
+    """
+    from qiskit.circuit import Gate
+    out = circuit.copy_empty_like()
+    for inst in circuit.data:
+        if inst.operation.name == "rzz":
+            g = Gate("rzz_unpatched", 2, [inst.operation.params[0]])
+            body = QuantumCircuit(2)
+            body.cx(0, 1)
+            body.rz(inst.operation.params[0], 1)
+            body.cx(0, 1)
+            g.definition = body
+            out.append(g, inst.qubits)
+        else:
+            out.append(inst.operation, inst.qubits, inst.clbits)
+    return out
+
+
 def compile_native(circuit: QuantumCircuit, target: NativeTarget, device_name: str = "ionq-forte-1") -> QuantumCircuit:
     """Transpile onto IonQ's real native gate set.
 
@@ -99,7 +122,7 @@ def compile_native(circuit: QuantumCircuit, target: NativeTarget, device_name: s
                 out.append(inst.operation, inst.qubits, inst.clbits)
         circ = out
     else:
-        circ = _expand_rzz(circ)
+        circ = _opaque_rzz(circ)
     return transpile(circ, backend=native_backend(device_name), optimization_level=1, seed_transpiler=0)
 
 

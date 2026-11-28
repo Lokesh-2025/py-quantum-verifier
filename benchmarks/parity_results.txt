@@ -3,6 +3,8 @@ this library block categories: {'GO': 37, 'topology': 2, 'synthesis': 22}
 same verdict AND same block category: 61/61
 61 comparisons, 0 differ
 
+IonQ native gate counts, reference vs this library (22 circuits): total identical 22/22, two-qubit identical 22/22
+
 circuit                            device             reference this lib 
 bell                               ibm_fez(FakeFez)   GO        GO       
 bell                               ionq forte-1       GO        GO       

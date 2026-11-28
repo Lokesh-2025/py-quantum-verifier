@@ -8,11 +8,11 @@ Judgment calls made while bringing this library to functional parity with the re
 1. **The brief said "all milestones below" but no milestone list reached me** (only the M1–M5 headings in the
    second copy of the brief). I treated M1–M5 as written and derived the rest from the reference tool's README
    tool list (53 tools).
-2. **Not ported** (research-specific or MCP-specific; listed so nobody assumes they exist):
-   `start_repro_experiment`, `repro_score`, `audit_calibration_telemetry`, `job_analytics`,
-   `run_hybrid_reduction_loop`, `run_parallel_rail_search`, `ionq_compare_devices`, `ionq_devices`
-   (device listing), the MCP tool-invocation telemetry table, and the `use_ibm_token` request-scoped override
-   (a server concern; a library caller just sets the environment variable).
+2. **Not ported** (research-specific or server-specific; listed so nobody assumes they exist):
+   `job_analytics`, `run_hybrid_reduction_loop`, `run_parallel_rail_search`, the tool-invocation telemetry table of
+   the reference server, and the `use_ibm_token` request-scoped override (a server concern; a library caller just
+   sets the environment variable). *(As of 0.2.0 on `feat/extras`, `start_repro_experiment`, `repro_score`,
+   `audit_calibration_telemetry`, `ionq_devices` and `ionq_compare_devices` ARE ported; see decisions 25-38.)*
    Ported as equivalents: everything else, including `route_job`, `queue_status`, `get_device_details`,
    `ionq_preflight`, `cancel_job`, `list_jobs`.
 
@@ -21,12 +21,12 @@ Judgment calls made while bringing this library to functional parity with the re
 3. **Presets are always built-in in `auto` mode.** `"ibm-heron"`, `"ionq-forte-1"`, `"ideal"` never touch the
    network unless `source=` is passed explicitly. This keeps the original offline API (and its tests) unchanged.
    Real names (`ibm_fez`, `qpu.forte-1`, `forte-1`) go through live > snapshot > built-in.
-4. **The 2-hour freshness limit is measured on when the snapshot was *polled*, not on the vendor calibration
+4. **The freshness limit (default now 6 h, see 29) is measured on when the snapshot was *polled*, not on the vendor calibration
    time.** IBM recalibrates about daily, so the vendor timestamp is almost always older than 2 h even for a
-   perfectly fresh poll. Both are reported (`fetched_at`, `calibration_measured_at`).
+   perfectly fresh poll. Both are reported (`fetched_at`, `calibration_measured_at`), plus the exact age.
    **Finding:** the public collector currently runs about every 9 hours (runs at 03:54, 13:24, 22:27 UTC on
-   2026-11-27), so `auto` will usually fall through to built-in numbers between runs. `max_age_hours` is a parameter
-   everywhere. The real fix is a more frequent collector; I did not change the 2 h rule.
+   2026-11-27), so with the old 2 h limit `auto` mostly fell through to built-in numbers (6 h is better, still not perfect).
+   `max_age_hours` is a parameter everywhere. The real fix is a more frequent collector.
 5. **Explicit `source="live"` / `"snapshot"` raises `SourceUnavailable`**, never falls back. `auto` records *why*
    it fell through in the calibration note (e.g. "IBM_QUANTUM_TOKEN is not set; snapshot: 2.6h old (limit 2h)").
 6. **`requests` is a core dependency** (not stdlib `urllib`): on python.org macOS builds the stdlib client fails TLS
@@ -37,19 +37,19 @@ Judgment calls made while bringing this library to functional parity with the re
 8. **History needs the snapshot database; there is no offline fallback**, so history functions raise
    `HistoryUnavailable` with no internet instead of returning invented data. Live mode does not provide history
    either (vendor APIs expose only current calibration).
-9. **`best_qubits` etc. use the same freshness rule** (default 2 h) for consistency; pass `max_age_hours`.
-10. **IonQ live is read-only** (`/backends` + the characterization URL) and feeds a *local* Aer noise model. The
-    reference instead runs IonQ's free cloud noisy simulator. **DIFFERS** (noise engine). The IonQ live parsing
-    could not be verified against the real API here (no key) and is tested with mocks only.
+9. **`best_qubits` etc. use the same freshness rule** (default 6 h) for consistency; pass `max_age_hours`.
+10. **IonQ live is read-only** (`/backends` + the characterization URL). The IonQ live parsing could not be
+    verified against the real API here (no key) and is tested with mocks only. *(Superseded in part by 26: with a key
+    the noisy simulation now runs on IonQ's free cloud simulator, like the reference.)*
 
 ## Verdict logic
 
 11. **Gate synthesis limits:** total 20x, two-qubit 1.5x (tunable native `zz`) / 2.5x (fixed-angle `cz`/`cx`/`ecr`),
     as specified. Gate counting follows the reference: every gate except measure/barrier counts, `rz` included
     (the earlier version of this library excluded `rz` as virtual; removed for parity).
-12. **IonQ native model is `rz/sx/x/zz`, not the vendor's `gpi/gpi2/zz`.** Total-gate ratios therefore differ in
-    absolute value; the two-qubit ratio (what actually decides the rzz case) is the same. Validated against the real
-    `qiskit-ionq` transpiler in `benchmarks/parity.py` (61/61 verdicts agree). **DIFFERS** in reported counts only.
+12. **IonQ native gate set.** *(Changed on `feat/extras`, see 27.)* With `qiskit-ionq` installed the real
+    `gpi/gpi2/zz` set is used and counts match the reference. Without it the built-in `rz/sx/x/zz` model is used
+    (counts in model units, same two-qubit count) and every result says so. **DIFFERS** only in the no-library case.
 13. **Large-angle `rzz`:** native ZZ spans ±0.25 turns, so the logical two-qubit baseline counts the legitimate chunks
     (the reference does the same by decomposing before comparing).
 14. **Unpatched-compiler emulation** (`with_native_equivalences(direct_rzz=False)`) now expands `rzz` to `cx·rz·cx`
@@ -91,3 +91,56 @@ Judgment calls made while bringing this library to functional parity with the re
 * `best_qubits_for_reproducibility(min_history=1)` raises `StatisticsError` (`statistics.stdev` needs 2 points).
   Here the history requirement is at least 2.
 * `device_snapshots.coupling_map_edges` stores a count, not edges (see 7).
+
+
+## Extras (branch `feat/extras`)
+
+25. **Ported:** `start_repro_experiment`, `repro_score`, `audit_calibration_telemetry`, `ionq_devices`,
+    `ionq_compare_devices`, plus an IonQ ranking inside `find_optimal_backend` (`ionq_device_ranking`, and the chosen
+    device's rank among IonQ's QPUs; it can be switched off with `compare_ionq_devices=False`).
+26. **IonQ simulation target.** For real IonQ device names (`qpu.forte-1`, ...) with `IONQ_API_KEY` +
+    `qiskit-ionq` + internet, noisy simulation runs on IonQ's free **cloud simulator** with the device's named noise
+    model, like the reference. Otherwise the local Aer model runs. Every result reports `simulator`
+    (`ionq-cloud-simulator` / `local-aer`) and, when it fell back, why. `source="live"` makes the cloud simulator
+    **required** (raises `SourceUnavailable`); `"auto"` falls back; `"snapshot"`/`"builtin"` always use local Aer.
+    Named presets (`ionq-forte-1`) never use the cloud (they are "built-in typical numbers" by definition).
+    The module can only ever address the backend `ionq_simulator`, never a QPU. Tested with mocks only (no key here).
+    Caveat: with the cloud simulator the noise comes from IonQ's named model, not from the calibration numbers shown.
+27. **Real IonQ native gates when available.** With `qiskit-ionq` installed, IonQ devices compile onto its real
+    `gateset="native"` target (`gpi`, `gpi2`, `zz`), so counts match the reference. Without it, the built-in model is
+    used and the result says so (`gate_set` in `Verdict.metrics`, install hint in the note). `PQV_IONQ_NATIVE=model`
+    forces the model. The rzz->zz rule is applied by rewriting the circuit (not by registering into Qiskit's global
+    equivalence library as the reference does), so this library never changes global Qiskit state. The unpatched
+    compiler emulation (`direct_rzz=False`) now runs the *real* transpiler on the `cx`-expanded circuit; it gives
+    2 `zz` + 33 single-qubit gates for one `rzz` (qiskit-ionq 1.1.1), where older docs here said 27.
+    `qiskit-ionq` was already in the `[live]` extra.
+28. **Presets use the real gate set too** (when installed), so `ionq-forte-1` counts are vendor-style as well.
+    Parity rerun: 61/61 verdicts and block categories agree, and the IonQ native gate counts (total and two-qubit) are
+    identical to the reference's on all 22 IonQ circuits. The benchmark table is unchanged.
+29. **Default `max_age_hours` is 6** (was 2) in every function; the parameter remains (`max_age_hours=2` works).
+    Every calibration label and `Verdict.calibration` now states the exact data age (`data_age_hours`, polled time and
+    vendor-measured time). Measured on *poll* time (decision 4).
+30. **`.env` is loaded** with python-dotenv (a core dependency) from the current directory or a parent, and
+    **never overrides** variables already in the environment. Credentials, `TURSO_*` overrides and `PQV_MEMORY_DB` are
+    all read this way. `PQV_NO_DOTENV=1` turns it off; the tests set it so a developer's real `.env` is never read.
+31. **Repro experiments are verifier-gated like `submit_job`**: BLOCK refuses, real hardware needs
+    `confirm_real_hardware=True`, and quota/budget is checked for **all N runs** up front (the reference checks nothing
+    and IBM-only). Works for IBM and IonQ (free IonQ simulator needs no confirmation).
+32. **Repro storage.** The reference writes to its own database. Here the experiment lives in the opt-in memory file;
+    if memory is off, jobs are still submitted and `job_ids` are returned (with a note), and `repro_score(job_ids=...,
+    provider=...)` works statelessly. An `experiment_id` needs memory (`ValueError` otherwise).
+33. **Repro score is the reference formula** (1 - mean KL divergence from the mean distribution / 0.5; RELIABLE >= 0.9,
+    MARGINAL >= 0.7). *Reference quirk, mirrored:* the reference records one calibration epoch for all runs of an
+    experiment, so its `calibration_drifted_between_runs` flag cannot fire for runs submitted together; same here
+    (the epoch is the vendor calibration time in force at submission).
+34. **Telemetry audit** is the reference's four checks verbatim (frozen values, round placeholders, T2 > 2*T1,
+    per-qubit copy-paste). It needs the snapshot database and raises `HistoryUnavailable` offline. The result also
+    states the age of the newest reading it audited.
+35. **IonQ device list** works with a key (live) or without (the snapshot database's `ionq_extras`), reports its
+    source and data age, and `source="live"` raises if unavailable. The snapshot version has no qubit counts (the
+    table has none).
+36. **Tests can no longer reach the network by accident**: `requests` is blocked in the default test run.
+37. **Package metadata:** `LICENSE` is the standard MIT text (the earlier single-long-line version is what made GitHub
+    show "Other"); SPDX `license = "MIT"`, classifiers, keywords and URLs completed. Author: Lokesh Pullakandam only.
+38. **Not verified here:** the IonQ cloud-simulator call, the live IonQ device parsing (both mock-tested; no key),
+    and `.env` loading against a real user environment beyond the unit tests.

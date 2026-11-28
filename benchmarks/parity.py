@@ -43,6 +43,18 @@ from run_benchmark import cases  # noqa: E402
 SHOTS, TOL = 4096, 0.3
 
 
+def find_key(obj, key):
+    """First nested dict containing ``key`` (the reference nests its gate-synthesis result)."""
+    if isinstance(obj, dict):
+        if key in obj:
+            return obj
+        for v in obj.values():
+            hit = find_key(v, key)
+            if hit:
+                return hit
+    return None
+
+
 def base_cases():
     return [c for c in cases() if not c.buggy_compiler]
 
@@ -157,7 +169,7 @@ def main() -> int:
     ibm_dev = _from_calibration(cal)
     ionq_dev = get_device("ionq-forte-1")
 
-    rows = []
+    rows, count_rows = [], []
     for c in base_cases():
         qasm = qasm2.dumps(c.circuit)
         for label, prov, ref_dev, mine_dev in (("ibm_fez(FakeFez)", "ibm", "ibm_fez", ibm_dev),
@@ -167,6 +179,11 @@ def main() -> int:
             mine = verify_experiment(c.circuit, mine_dev, shots=SHOTS, expected_marked_bitstrings=c.claim,
                                      expected_amplification=c.claim_amp, tolerance=TOL)
             rows.append((c.name, label, ref["verdict"], mine.status, ref.get("reason", ""), mine.reason))
+            ref_gsc = find_key(ref, "two_qubit_gate_inflation_threshold_used")
+            mine_gsc = mine.checks.get("gate_synthesis")
+            if prov == "ionq" and ref_gsc and mine_gsc:
+                count_rows.append((c.name, ref_gsc["transpiled_gate_count"], mine_gsc["native_gate_count"],
+                                   ref_gsc["transpiled_two_qubit_gates"], mine_gsc["native_two_qubit_gates"]))
 
     # IonQ unpatched-compiler rows: reference check on a *real* unpatched transpile vs this library's emulation
     for name, (circ, t_qc) in unpatched.items():
@@ -201,6 +218,14 @@ def main() -> int:
     print(f"same verdict AND same block category: {len(rows) - len(cat_differ)}/{len(rows)}")
     differ = [r for r in rows if r[2] != r[3]]
     print(f"{len(rows)} comparisons, {len(differ)} differ\n")
+    same_total = sum(1 for r in count_rows if r[1] == r[2])
+    same_2q = sum(1 for r in count_rows if r[3] == r[4])
+    print(f"IonQ native gate counts, reference vs this library ({len(count_rows)} circuits): "
+          f"total identical {same_total}/{len(count_rows)}, two-qubit identical {same_2q}/{len(count_rows)}")
+    for r in count_rows:
+        if r[1] != r[2] or r[3] != r[4]:
+            print(f"  count differs: {r[0]}: total {r[1]} vs {r[2]}, 2q {r[3]} vs {r[4]}")
+    print()
     print(f"{'circuit':34} {'device':18} {'reference':9} {'this lib':9}")
     for r in rows:
         mark = "  <-- DIFFERS" if r[2] != r[3] else ""
