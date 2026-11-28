@@ -1,5 +1,11 @@
 .venv/
+.venv-*/
 __pycache__/
 *.egg-info/
 dist/
+build/
 .pytest_cache/
+.env
+.env.*
+!.env.example
+*.db

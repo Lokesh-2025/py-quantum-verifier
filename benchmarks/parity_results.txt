@@ -1,0 +1,69 @@
+reference block categories: {'GO': 37, 'topology': 2, 'synthesis': 22}
+this library block categories: {'GO': 37, 'topology': 2, 'synthesis': 22}
+same verdict AND same block category: 61/61
+61 comparisons, 0 differ
+
+IonQ native gate counts, reference vs this library (22 circuits): total identical 22/22, two-qubit identical 22/22
+
+circuit                            device             reference this lib 
+bell                               ibm_fez(FakeFez)   GO        GO       
+bell                               ionq forte-1       GO        GO       
+bell-forgot-H                      ibm_fez(FakeFez)   GO        GO       
+bell-forgot-H                      ionq forte-1       GO        GO       
+ghz3                               ibm_fez(FakeFez)   GO        GO       
+ghz3                               ionq forte-1       GO        GO       
+ghz4                               ibm_fez(FakeFez)   GO        GO       
+ghz4                               ionq forte-1       GO        GO       
+ghz5                               ibm_fez(FakeFez)   GO        GO       
+ghz5                               ionq forte-1       GO        GO       
+ghz6                               ibm_fez(FakeFez)   GO        GO       
+ghz6                               ionq forte-1       GO        GO       
+ghz5-star                          ibm_fez(FakeFez)   BLOCK     BLOCK    
+ghz5-star                          ionq forte-1       GO        GO       
+ghz6-star                          ibm_fez(FakeFez)   BLOCK     BLOCK    
+ghz6-star                          ionq forte-1       GO        GO       
+ghz4-forgot-H                      ibm_fez(FakeFez)   GO        GO       
+ghz4-forgot-H                      ionq forte-1       GO        GO       
+qaoa-p1-n3                         ibm_fez(FakeFez)   BLOCK     BLOCK    
+qaoa-p1-n3                         ionq forte-1       GO        GO       
+qaoa-p1-n4                         ibm_fez(FakeFez)   BLOCK     BLOCK    
+qaoa-p1-n4                         ionq forte-1       GO        GO       
+qaoa-p1-n5                         ibm_fez(FakeFez)   BLOCK     BLOCK    
+qaoa-p1-n5                         ionq forte-1       GO        GO       
+qaoa-p1-n6                         ibm_fez(FakeFez)   BLOCK     BLOCK    
+qaoa-p1-n6                         ionq forte-1       GO        GO       
+qaoa-p2-n4                         ibm_fez(FakeFez)   BLOCK     BLOCK    
+qaoa-p2-n4                         ionq forte-1       GO        GO       
+ansatz-n3                          ibm_fez(FakeFez)   GO        GO       
+ansatz-n3                          ionq forte-1       GO        GO       
+ansatz-n4                          ibm_fez(FakeFez)   GO        GO       
+ansatz-n4                          ionq forte-1       GO        GO       
+ansatz-n5                          ibm_fez(FakeFez)   GO        GO       
+ansatz-n5                          ionq forte-1       GO        GO       
+ansatz-n4-zero-params              ibm_fez(FakeFez)   GO        GO       
+ansatz-n4-zero-params              ionq forte-1       GO        GO       
+rzz-pair-0.3                       ibm_fez(FakeFez)   GO        GO       
+rzz-pair-0.3                       ionq forte-1       GO        GO       
+rzz-pair-1.2                       ibm_fez(FakeFez)   GO        GO       
+rzz-pair-1.2                       ionq forte-1       GO        GO       
+rzz-pair-2.5                       ibm_fez(FakeFez)   GO        GO       
+rzz-pair-2.5                       ionq forte-1       GO        GO       
+rzz-chain-n4                       ibm_fez(FakeFez)   GO        GO       
+rzz-chain-n4                       ionq forte-1       GO        GO       
+qaoa-p1-n3 [unpatched compiler]    ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n4 [unpatched compiler]    ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n5 [unpatched compiler]    ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n6 [unpatched compiler]    ionq forte-1       BLOCK     BLOCK    
+qaoa-p2-n4 [unpatched compiler]    ionq forte-1       BLOCK     BLOCK    
+rzz-pair-0.3 [unpatched compiler]  ionq forte-1       BLOCK     BLOCK    
+rzz-pair-1.2 [unpatched compiler]  ionq forte-1       BLOCK     BLOCK    
+rzz-pair-2.5 [unpatched compiler]  ionq forte-1       BLOCK     BLOCK    
+rzz-chain-n4 [unpatched compiler]  ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n3-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n4-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n5-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+qaoa-p1-n6-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+qaoa-p2-n4-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+rzz-pair-0.3-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+rzz-pair-1.2-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    
+rzz-pair-2.5-buggy-compiler [unpatched compiler] ionq forte-1       BLOCK     BLOCK    

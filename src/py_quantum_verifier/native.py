@@ -47,6 +47,9 @@ class ZZGate(Gate):
 
 
 ZZ_MAX_TURNS = 0.25
+#: Routing is randomized in the transpiler; take the best of this many fixed seeds so results are
+#: deterministic and not hostage to one unlucky draw (the reference tool draws once, unseeded).
+ROUTING_TRIALS = 8
 
 
 @dataclass(frozen=True)
@@ -95,11 +98,28 @@ def _split_large_zz(circuit: QuantumCircuit) -> QuantumCircuit:
     return out
 
 
+def _expand_rzz(circuit: QuantumCircuit) -> QuantumCircuit:
+    out = circuit.copy_empty_like()
+    for inst in circuit.data:
+        if inst.operation.name == "rzz":
+            a, b = inst.qubits
+            out.cx(a, b)
+            out.rz(inst.operation.params[0], b)
+            out.cx(a, b)
+        else:
+            out.append(inst.operation, inst.qubits, inst.clbits)
+    return out
+
+
 def to_native(circuit: QuantumCircuit, target: NativeTarget) -> QuantumCircuit:
     """Translate ``circuit`` to ``target``'s native basis (no routing)."""
     basis = list(target.basis_gates) + ["measure", "barrier", "delay"]
     if target.two_qubit_native == "zz":
         circuit = _split_large_zz(circuit)
+        if not target.direct_rzz:
+            # An unpatched compiler has no direct rzz -> ZZ rule and falls back to the generic cx decomposition.
+            # Expand explicitly so this does not depend on what else has registered into Qiskit's global library.
+            circuit = _expand_rzz(circuit)
     lib = _equivalence_library(target)
     pm = PassManager([
         BasisTranslator(lib, basis),
@@ -111,6 +131,9 @@ def to_native(circuit: QuantumCircuit, target: NativeTarget) -> QuantumCircuit:
 
 def to_simulable(native: QuantumCircuit) -> QuantumCircuit:
     """Rewrite custom native gates into ones Aer understands (zz -> rzz)."""
+    if any(i.operation.name in ("gpi", "gpi2") for i in native.data):
+        from . import ionq_native
+        native = ionq_native.to_aer(native)
     out = native.copy_empty_like()
     for inst in native.data:
         if inst.operation.name == "zz":
@@ -118,3 +141,57 @@ def to_simulable(native: QuantumCircuit) -> QuantumCircuit:
         else:
             out.append(inst.operation, inst.qubits, inst.clbits)
     return out
+
+
+def build_target(calibration):
+    """Qiskit Target (real coupling map + per-qubit/pair errors) from a Calibration."""
+    cached = getattr(calibration, "_target", None)
+    if cached is not None:
+        return cached
+    from qiskit.circuit import Measure
+    from qiskit.circuit.library import CZGate, RZGate, SXGate, XGate
+    from qiskit.transpiler import InstructionProperties, Target
+
+    n = calibration.num_qubits or (1 + max(max(e) for e in calibration.coupling_edges))
+    target = Target(num_qubits=n)
+    theta = Parameter("theta")
+    qs = range(n)
+    target.add_instruction(RZGate(theta), {(q,): InstructionProperties(error=0.0, duration=0.0) for q in qs})
+    for gate in (SXGate(), XGate()):
+        target.add_instruction(gate, {
+            (q,): InstructionProperties(error=calibration.gate1q_error.get((q, gate.name), 0.0),
+                                        duration=calibration.gate1q_length_ns.get((q, gate.name), 32.0) * 1e-9)
+            for q in qs})
+    target.add_instruction(CZGate(), {
+        e: InstructionProperties(error=calibration.pair_error.get(e, 0.0),
+                                 duration=calibration.pair_length_ns.get(e, 68.0) * 1e-9)
+        for e in calibration.coupling_edges})
+    target.add_instruction(Measure(), {
+        (q,): InstructionProperties(error=calibration.readout_error.get(q, 0.0)) for q in qs})
+    calibration._target = target
+    return target
+
+
+def compile_for_device(circuit: QuantumCircuit, device) -> QuantumCircuit:
+    """Translate (and, when a real coupling map is known, route) onto ``device``.
+
+    With real IBM calibration this transpiles against the device's actual
+    coupling map and per-qubit errors, so routing overhead is visible. Without
+    one (built-in presets) only basis translation is performed.
+    """
+    cal = device.calibration
+    if cal is not None and cal.coupling_edges and device.target.two_qubit_native == "cz":
+        from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+        target = build_target(cal)
+        best = None
+        for seed in range(ROUTING_TRIALS):
+            out = generate_preset_pass_manager(optimization_level=1, target=target, seed_transpiler=seed).run(circuit)
+            key = (sum(1 for i in out.data if len(i.qubits) == 2 and i.operation.name != "measure"), out.size())
+            if best is None or key < best[0]:
+                best = (key, out)
+        return best[1]
+    if device.target.two_qubit_native == "zz":
+        from . import ionq_native
+        if ionq_native.available():
+            return ionq_native.compile_native(circuit, device.target, device.name)
+    return to_native(circuit, device.target)

@@ -4,32 +4,56 @@ build-backend = "hatchling.build"
 
 [project]
 name = "py-quantum-verifier"
-version = "0.1.0"
-description = "Deterministic pre-flight verification for quantum circuits: catches silent transpiler blowups, topology traps and noise-only 'signals' before you spend hardware time."
+version = "0.2.0"
+description = "Pre-flight hardware safety gate for quantum circuits: catches native gate-synthesis blowups, routing inflation and noise-floor false positives before QPU execution."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-keywords = ["quantum", "qiskit", "verification", "transpiler", "noise"]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Lokesh Pullakandam" }]
+keywords = ["quantum", "quantum computing", "qiskit", "verification", "transpiler", "noise", "calibration", "ibm", "ionq", "pre-flight", "hardware"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
 ]
 dependencies = [
-    "qiskit>=2.0",
+    "qiskit>=2.0,<3",
     "qiskit-aer",
     "numpy",
+    "requests",
+    "python-dotenv",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Lokesh-2025/py-quantum-verifier"
+Repository = "https://github.com/Lokesh-2025/py-quantum-verifier"
+Issues = "https://github.com/Lokesh-2025/py-quantum-verifier/issues"
+Changelog = "https://github.com/Lokesh-2025/py-quantum-verifier/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/Lokesh-2025/py-quantum-verifier#readme"
+
 [project.optional-dependencies]
+live = ["qiskit-ibm-runtime", "qiskit-ionq"]
 pennylane = ["pennylane>=0.38"]
 cuda = ["cudaq"]
 tket = ["pytket", "pytket-qiskit"]
 dev = ["pytest>=7"]
-all = ["pennylane>=0.38", "cudaq", "pytket", "pytket-qiskit", "pytest>=7"]
+all = ["qiskit-ibm-runtime", "qiskit-ionq", "pennylane>=0.38", "cudaq", "pytket", "pytket-qiskit", "pytest>=7"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/py_quantum_verifier"]
 
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "benchmarks", "README.md", "CHANGELOG.md", "DECISIONS.md", "LICENSE", "pyproject.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["live: read-only checks against the real IonQ API; need PQV_RUN_LIVE=1 and your own IONQ_API_KEY"]

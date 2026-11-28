@@ -196,3 +196,13 @@ def test_gradients_with_pennylane():
 def test_large_angle_rzz_is_not_flagged_as_inflation():
     # |2.5 rad| > a quarter turn: native ZZ legitimately needs 2 chunks.
     assert gate_synthesis_check(rzz_circuit(2.5), "ionq-forte-1")["passed"]
+
+
+def qaoa_ring(n: int, gamma=0.8, beta=0.4) -> QuantumCircuit:
+    qc = QuantumCircuit(n, n)
+    qc.h(range(n))
+    for i in range(n):
+        qc.rzz(gamma, i, (i + 1) % n)
+    qc.rx(2 * beta, range(n))
+    qc.measure(range(n), range(n))
+    return qc
