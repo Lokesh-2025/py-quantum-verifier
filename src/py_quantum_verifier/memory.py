@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS tolerance_v2_comparisons (
     old_tolerance REAL NOT NULL, old_tolerance_source TEXT NOT NULL, old_within_tolerance INTEGER NOT NULL,
     new_tolerance REAL NOT NULL, new_statistical REAL NOT NULL, new_systematic REAL NOT NULL,
     new_systematic_source TEXT NOT NULL, new_within_tolerance INTEGER NOT NULL, agree INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS repro_experiments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created_ts TEXT NOT NULL, provider TEXT NOT NULL, device_name TEXT NOT NULL,
+    circuit_hash TEXT NOT NULL, n_runs INTEGER NOT NULL, shots INTEGER NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS repro_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, experiment_id INTEGER NOT NULL, run_index INTEGER NOT NULL,
+    submitted_ts TEXT NOT NULL, job_id TEXT, status TEXT NOT NULL, counts TEXT, calibration_epoch TEXT);
 """
 
 
@@ -261,3 +267,52 @@ def shadow_mode_disagreement_log(limit: int = 50) -> dict:
 
 def tolerance_v2_disagreement_log(limit: int = 50) -> dict:
     return _disagreements("tolerance_v2_comparisons", limit)
+
+
+# ------------------------------------------------------------------ reproducibility experiments
+def create_repro_experiment(provider: str, device: str, circuit_qasm: str, n_runs: int, shots: int) -> int | None:
+    """Store a new repeat-run experiment; returns its id, or None when memory is disabled."""
+    if not is_enabled():
+        return None
+    with _connect() as c:
+        return c.execute("INSERT INTO repro_experiments (created_ts, provider, device_name, circuit_hash, n_runs, shots, "
+                         "status) VALUES (?,?,?,?,?,?, 'running')",
+                         (_now(), provider, device, circuit_hash(circuit_qasm), n_runs, shots)).lastrowid
+
+
+def add_repro_run(experiment_id: int, run_index: int, job_id: str, calibration_epoch: str | None) -> None:
+    if not is_enabled() or experiment_id is None:
+        return
+    with _connect() as c:
+        c.execute("INSERT INTO repro_runs (experiment_id, run_index, submitted_ts, job_id, status, calibration_epoch) "
+                  "VALUES (?,?,?,?, 'submitted', ?)", (experiment_id, run_index, _now(), job_id, calibration_epoch))
+
+
+def get_repro_experiment(experiment_id: int) -> dict | None:
+    if not is_enabled():
+        return None
+    with _connect() as c:
+        exp = c.execute("SELECT provider, device_name, n_runs, shots, status FROM repro_experiments WHERE id = ?",
+                        (experiment_id,)).fetchone()
+        if not exp:
+            return None
+        runs = c.execute("SELECT run_index, job_id, counts, calibration_epoch FROM repro_runs WHERE experiment_id = ? "
+                         "ORDER BY run_index", (experiment_id,)).fetchall()
+    return {"provider": exp[0], "device": exp[1], "n_runs": exp[2], "shots": exp[3], "status": exp[4],
+            "runs": [{"run_index": r[0], "job_id": r[1], "counts": json.loads(r[2]) if r[2] else None,
+                      "calibration_epoch": r[3]} for r in runs]}
+
+
+def save_repro_counts(experiment_id: int, run_index: int, counts: dict) -> None:
+    if not is_enabled():
+        return
+    with _connect() as c:
+        c.execute("UPDATE repro_runs SET status='done', counts=? WHERE experiment_id=? AND run_index=?",
+                  (json.dumps(counts), experiment_id, run_index))
+
+
+def finish_repro_experiment(experiment_id: int) -> None:
+    if not is_enabled():
+        return
+    with _connect() as c:
+        c.execute("UPDATE repro_experiments SET status='complete' WHERE id=?", (experiment_id,))

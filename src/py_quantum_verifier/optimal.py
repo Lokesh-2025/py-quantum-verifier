@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 from .circuits import as_circuit
+from .sources import SourceUnavailable, classify
 from .cost import estimate_ionq_cost, estimate_runtime
 from .simulation import ideal_counts
 from .stats import tvd
 from .verify import hardware_aware_simulation
+
+
+def resolve_name(name: str) -> str:
+    return classify(name)[1]
 
 
 def _ionq_fidelity_proxy(qc, dev, shots, seed) -> dict:
@@ -18,7 +23,8 @@ def _ionq_fidelity_proxy(qc, dev, shots, seed) -> dict:
 
 
 def find_optimal_backend(circuit, ibm_device: str = "", ionq_device: str = "forte-1", shots: int = 4096, *,
-                         source: str = "auto", max_age_hours: float = 6.0, seed: int | None = 1234) -> dict:
+                         source: str = "auto", max_age_hours: float = 6.0, seed: int | None = 1234,
+                         compare_ionq_devices: bool = True, http_get=None) -> dict:
     """Side-by-side IBM vs IonQ: cost (IBM free-tier minutes vs IonQ dollars) and quality (IBM analytical
     fidelity estimate vs IonQ noisy-simulation fidelity proxy), plus a recommendation. The two cost units and the
     two quality signals are *not* collapsed into one score, since the asymmetry is real. Either side may fail
@@ -53,7 +59,23 @@ def find_optimal_backend(circuit, ibm_device: str = "", ionq_device: str = "fort
                                            "source": "noisy simulation vs ideal, device noise model"})}
         except Exception as e:
             result["ionq"] = {"error": str(e)}
-    ok = {k: v for k, v in result.items() if v and "error" not in v}
+    if ionq_device and compare_ionq_devices and source == "builtin":
+        result["ionq_device_ranking"] = {"error": "skipped: source='builtin' means no network access"}
+    elif ionq_device and compare_ionq_devices:
+        # Where does the chosen IonQ device sit among IonQ's own QPUs? (live with a key, else the snapshot)
+        from .ionq_devices import ionq_compare_devices
+        try:
+            ranking = ionq_compare_devices(source="auto" if source in ("auto", "live") else "snapshot",
+                                           max_age_hours=max_age_hours, http_get=http_get)
+            result["ionq_device_ranking"] = ranking
+            chosen = resolve_name(ionq_device)
+            row = next((d for d in ranking["devices"] if d["name"] == chosen), None)
+            if row is not None and result["ionq"] and "error" not in result["ionq"]:
+                result["ionq"]["rank_among_ionq_devices"] = row["rank_by_two_qubit_fidelity"]
+                result["ionq"]["n_ionq_devices_compared"] = len(ranking["devices"])
+        except SourceUnavailable as e:
+            result["ionq_device_ranking"] = {"error": str(e)}
+    ok = {k: v for k, v in result.items() if k in ("ibm", "ionq") and v and "error" not in v}
     if not ok:
         result["recommendation"] = "Neither provider produced a usable estimate — check device names and data sources."
     elif len(ok) == 1:
@@ -67,4 +89,8 @@ def find_optimal_backend(circuit, ibm_device: str = "", ionq_device: str = "fort
             f"IonQ ({o['device']}): ${o['cost']['estimated_usd_low']}-${o['cost']['estimated_usd_high']}, fidelity "
             f"proxy {ofid}. Cost units differ (free quota minutes vs dollars) and quality signals are computed "
             "differently, so they are reported side by side rather than collapsed into one score.")
+        if "rank_among_ionq_devices" in o:
+            result["recommendation"] += (f" Among IonQ's own QPUs, {o['device']} ranks {o['rank_among_ionq_devices']} of "
+                                         f"{o['n_ionq_devices_compared']} by two-qubit fidelity "
+                                         f"({result['ionq_device_ranking']['source']} data).")
     return result

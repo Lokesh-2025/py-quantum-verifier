@@ -1,4 +1,5 @@
 """Shared fixtures. By default NO test may touch the network or read real credentials."""
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -18,6 +19,13 @@ def _isolated(monkeypatch):
     def _no_net(*a, **k):
         raise turso.RemoteUnavailable("network disabled in tests")
 
+    if not os.environ.get("PQV_RUN_NETWORK"):
+        import requests
+
+        def _no_http(*a, **k):
+            raise AssertionError("a test tried to use the network (requests); mock it")
+
+        monkeypatch.setattr(requests.sessions.Session, "request", _no_http)
     monkeypatch.setattr(turso, "execute", _no_net)
     monkeypatch.setattr(turso, "columns", _no_net)
     yield

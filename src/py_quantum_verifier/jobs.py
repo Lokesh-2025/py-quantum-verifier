@@ -37,7 +37,7 @@ def _refuse(msg: str, **extra) -> dict:
 def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitstrings=None,
                expected_amplification=None, tolerance=None, confirm_real_hardware: bool = False,
                confirm_despite_drift_alert: bool = False, source: str = "auto", max_age_hours: float = 6.0,
-               service=None, ionq_provider=None, ionq_http_get=None, sampler_cls=None) -> dict:
+               service=None, ionq_provider=None, ionq_http_get=None, sampler_cls=None, _n_submissions: int = 1) -> dict:
     """Verify, check budget/quota, then submit. Returns ``{"submitted": True, "job_id": ...}`` or a refusal.
 
     IMPORTANT: for real hardware this spends QPU quota (IBM) or money (IonQ). The library's tests never do that.
@@ -74,12 +74,13 @@ def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitst
                            verdict=verdict)
 
     if not sim:
-        budget = _budget_check(provider, canon, qc, shots, service, ionq_http_get)
+        budget = _budget_check(provider, canon, qc, shots, service, ionq_http_get, _n_submissions)
         if budget.get("error"):
             return _refuse(budget["error"], hint=budget.get("hint"), budget=budget, verdict=verdict)
         notes.extend(budget.get("notes", []))
 
     job_id = _send(provider, canon, qc, shots, service, ionq_provider, sampler_cls)
+    extra_ids = [_send(provider, canon, qc, shots, service, ionq_provider, sampler_cls) for _ in range(_n_submissions - 1)]
 
     pred = None
     if expected_marked_bitstrings and memory.is_enabled():
@@ -89,21 +90,22 @@ def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitst
         if pred.get("prediction_id"):
             memory.attach_job_id(pred["prediction_id"], job_id)
     return {"submitted": True, "job_id": job_id, "provider": provider, "device": canon, "shots": shots,
-            "is_real_hardware": not sim, "verdict": verdict, "memory_prediction": pred, "notes": notes}
+            "is_real_hardware": not sim, "verdict": verdict, "memory_prediction": pred, "notes": notes,
+            **({"job_ids": [job_id, *extra_ids]} if _n_submissions > 1 else {})}
 
 
-def _budget_check(provider, name, qc, shots, service, ionq_http_get) -> dict:
+def _budget_check(provider, name, qc, shots, service, ionq_http_get, n: int = 1) -> dict:
     """Refuse when the estimated cost exceeds what the account can pay; skip (with a note) if it cannot be checked."""
     try:
         if provider == "ibm":
-            est = estimate_runtime(qc, name, shots).get("total_estimate_mins", 0) * 60
+            est = estimate_runtime(qc, name, shots).get("total_estimate_mins", 0) * 60 * n
             remaining = ibm_account_check(service)["usage"]["seconds_remaining"]
             if remaining is not None and est > remaining:
                 return {"error": f"Estimated runtime (~{est:.0f}s) exceeds remaining quota ({remaining}s).",
                         "hint": "Wait for the quota period to reset or use an instance with more quota.",
                         "estimated_seconds": round(est, 1), "seconds_remaining": remaining}
             return {"notes": []}
-        cost = conservative_ionq_cost(qc)
+        cost = conservative_ionq_cost(qc) * n
         acct = ionq_account_check(ionq_http_get)
         match = [p for p in acct["projects"] if name in (p.get("allowed_targets") or [])]
         if match and cost > match[0]["budget_remaining_usd"]:

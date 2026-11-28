@@ -15,15 +15,17 @@ from .devices import Device, NoiseSpec, get_device, list_devices, resolve_device
 from .falsify import FalsificationReport, build_control_circuit, falsify_claim
 from .gradients import analyze_circuit_gradients
 from .history import (
-    HistoryUnavailable, best_qubits, best_qubits_for_reproducibility, check_chip_identity, compare_devices,
+    HistoryUnavailable, audit_calibration_telemetry, best_qubits, best_qubits_for_reproducibility, check_chip_identity, compare_devices,
     device_history, device_on_date, device_profile, get_alerts, get_device_details, queue_status, route_job,
 )
 from .intelligence import estimate_tolerance_band, recommend_tolerance
+from .ionq_devices import ionq_compare_devices, ionq_devices
 from .jobs import cancel_job, ionq_preflight, job_results, job_status, list_jobs, submit_job, sync_memory_for_job
 from .memory import (
     memory_summary, shadow_mode_disagreement_log, tolerance_v2_disagreement_log, verdict_track_record,
 )
 from .optimal import find_optimal_backend
+from .repro import repro_score, start_repro_experiment
 from .robust import find_robust_circuit
 from .sources import SourceUnavailable
 from .stabilizer import (
@@ -64,4 +66,6 @@ __all__ = [
     "estimate_ionq_cost", "estimate_ionq_gates", "estimate_runtime", "ibm_account_check", "ionq_account_check",
     "submit_job", "job_status", "job_results", "sync_memory_for_job", "cancel_job", "list_jobs", "ionq_preflight",
     "get_device_details", "queue_status", "route_job", "optional_features",
+    # repro, telemetry audit, IonQ devices
+    "start_repro_experiment", "repro_score", "audit_calibration_telemetry", "ionq_devices", "ionq_compare_devices",
 ]

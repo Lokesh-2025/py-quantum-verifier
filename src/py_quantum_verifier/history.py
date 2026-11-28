@@ -337,3 +337,63 @@ def route_job(circuit, shots: int = 1024, max_minutes: float = 10.0, *, source: 
         return {"error": "No device fits your budget/qubit requirements or has usable data.", "skipped_devices": skipped}
     return {"recommendation": ranked[0]["device"], "ranked_devices": ranked, "skipped_devices": skipped,
             "circuit_requires_qubits": qc.num_qubits, "budget_max_minutes": max_minutes}
+
+
+def audit_calibration_telemetry(device: str) -> dict:
+    """Does the calibration *data* look like real measurements? (Not: is the device healthy.)
+
+    Four checks on the shared history: (1) frozen values: a field identical across the last 5 readings although its
+    last 20 show variance; (2) placeholder values: exactly 0, 0.5 or 1.0; (3) the physics invariant T2 <= 2*T1;
+    (4) per-qubit copy-paste: almost all qubits reporting the same T1. Needs the snapshot database; raises
+    :class:`HistoryUnavailable` offline.
+    """
+    name = _name(device)
+    findings = []
+    latest_ts = None
+    for prop in ("avg_cx_error", "avg_readout_error", "median_t1_us", "median_t2_us"):
+        rows = _q(f"SELECT ts, {prop} FROM device_snapshots WHERE name = ? AND {prop} IS NOT NULL "
+                  "ORDER BY ts DESC LIMIT 20", (name,))
+        if rows and (latest_ts is None or str(rows[0][0]) > latest_ts):
+            latest_ts = str(rows[0][0])
+        values = [v for _, v in rows]
+        if len(values) >= 5:
+            recent = values[:5]
+            if len(set(recent)) == 1 and len(set(values)) > 1:
+                findings.append({"check": "frozen_value", "property": prop,
+                                 "message": f"{prop} has been exactly {recent[0]} for the last 5 real readings, but "
+                                            f"this device's own longer history shows real variance "
+                                            f"({len(set(values))} distinct values in last 20)."})
+        for ts, v in rows[:5]:
+            if v in (0.0, 0.5, 1.0):
+                findings.append({"check": "suspicious_placeholder", "property": prop, "ts": ts,
+                                 "message": f"{prop}={v} at {ts} — a suspiciously round number for a real physical "
+                                            "measurement, worth checking against the vendor's raw record."})
+    row = _q("SELECT ts, median_t1_us, median_t2_us FROM device_snapshots WHERE name = ? AND median_t1_us IS NOT NULL "
+             "AND median_t2_us IS NOT NULL ORDER BY ts DESC LIMIT 1", (name,))
+    if row:
+        ts, t1, t2 = row[0]
+        if t1 and t2 and t2 > 2 * t1:
+            findings.append({"check": "physics_invariant_violation", "ts": ts,
+                             "message": f"T2 ({t2}us) > 2*T1 ({2 * t1}us) at {ts} — not physically possible. "
+                                        "This is feed corruption, never real physics."})
+    newest = _q("SELECT MAX(vendor_measured_at) FROM qubit_snapshots WHERE device_name = ? AND property_name = 'T1'",
+                (name,))[0][0]
+    if newest:
+        t1_vals = [v for (v,) in _q("SELECT value FROM qubit_snapshots WHERE device_name = ? AND property_name = 'T1' "
+                                    "AND vendor_measured_at = ?", (name, newest))]
+        if len(t1_vals) >= 10:
+            distinct = len(set(t1_vals))
+            if distinct <= max(1, len(t1_vals) // 10):
+                findings.append({"check": "per_qubit_copy_paste", "ts": newest,
+                                 "message": f"Only {distinct} distinct T1 value(s) across {len(t1_vals)} qubits at "
+                                            f"{newest} — real chips have real per-qubit spread; this looks like an "
+                                            "aggregation bug, not real uniformity."})
+    age = None
+    if latest_ts and (dt := parse_utc(latest_ts)):
+        age = round((utcnow() - dt).total_seconds() / 3600, 2)
+    return {"device": name, "source": _SNAPSHOT_SRC, "latest_reading_ts": latest_ts, "data_age_hours": age,
+            "findings": findings, "n_findings": len(findings),
+            "telemetry_trust_score": round(max(0.0, 1.0 - 0.25 * len(findings)), 2),
+            "verdict": "trust" if not findings else "review_before_trusting",
+            "note": "This audits whether the calibration DATA looks real, not whether the device is healthy — a device "
+                    "can be genuinely unhealthy and still pass this audit, or be healthy with a broken feed."}
