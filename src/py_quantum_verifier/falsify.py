@@ -7,7 +7,7 @@ from qiskit import QuantumCircuit
 
 from .circuits import as_circuit
 from .devices import Device, resolve_device
-from .simulation import noisy_counts
+from .simulation import cloud_mode, noisy_counts, simulator_used
 from .stats import tvd, two_proportion_pvalue
 
 ENTANGLING_GATES = {"cx", "cz", "cy", "ch", "cp", "crx", "cry", "crz", "cu", "cu1", "cu3",
@@ -39,6 +39,7 @@ class FalsificationReport:
     most_boosted: list = field(default_factory=list)
     interpretation: str = ""
     calibration: str = ""
+    simulator: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -76,10 +77,12 @@ def falsify_claim(
         raise ValueError("Circuit has no entangling gates — there is no entanglement claim to falsify.")
     control = build_control_circuit(qc)
     base = 0 if seed is None else seed
-    real = noisy_counts(qc, dev, shots, None if seed is None else base)
-    ctrl = noisy_counts(control, dev, shots, None if seed is None else base + 1)
+    cm = cloud_mode(source)
+    real = noisy_counts(qc, dev, shots, None if seed is None else base, cloud=cm)
+    ctrl = noisy_counts(control, dev, shots, None if seed is None else base + 1, cloud=cm)
 
-    rep = FalsificationReport(False, "NOT_SUPPORTED", dev.name, removed, calibration=dev.provenance)
+    rep = FalsificationReport(False, "NOT_SUPPORTED", dev.name, removed, calibration=dev.provenance,
+                            simulator=simulator_used(dev, cm))
     rt, ct = sum(real.values()), sum(ctrl.values())
     if marked_bitstrings:
         marked = set(marked_bitstrings)
@@ -96,7 +99,7 @@ def falsify_claim(
                "The control reproduces the signal — it comes from noise/readout bias or product-state "
                "structure, not entanglement."))
     else:
-        ctrl2 = noisy_counts(control, dev, shots, None if seed is None else base + 2)
+        ctrl2 = noisy_counts(control, dev, shots, None if seed is None else base + 2, cloud=cm)
         rep.tvd = round(tvd(real, ctrl), 4)
         rep.tvd_noise_floor = round(tvd(ctrl, ctrl2), 4)
         rep.supported = rep.tvd > max(min_effect, 3 * rep.tvd_noise_floor)

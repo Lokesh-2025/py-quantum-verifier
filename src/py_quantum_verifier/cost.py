@@ -6,7 +6,8 @@ from qiskit import QuantumCircuit
 from . import turso
 from .circuits import as_circuit
 from .devices import resolve_device
-from .native import compile_for_device, to_native
+from .ionq_native import gateset_info
+from .native import compile_for_device
 from .devices import get_device
 
 # IonQ pricing facts, copied from the reference tool (two real data points; see estimate_ionq_cost).
@@ -20,12 +21,16 @@ def estimate_ionq_gates(circuit, device: str = "ionq-forte-1") -> dict:
     """Native gate counts for an IonQ-style target. Large-angle rzz is split into valid native ZZ chunks first."""
     qc = as_circuit(circuit)
     dev = get_device(device)
-    native = to_native(qc, dev.target)  # includes the large-angle rzz decomposition
+    native = compile_for_device(qc, dev)  # real qiskit-ionq native set when installed; includes large-angle rzz split
     ops = dict(native.count_ops())
+    info = gateset_info()
+    one_q = sum(v for k, v in ops.items() if k not in ("zz", "measure", "barrier", "delay"))
     return {"target_device": dev.name, "num_qubits_in_circuit": qc.num_qubits, "native_gate_counts": ops,
-            "one_qubit_gates": sum(v for k, v in ops.items() if k in ("rz", "sx", "x")),
+            "one_qubit_gates": one_q,
             "two_qubit_gates": ops.get("zz", 0), "total_native_gates": sum(v for k, v in ops.items() if k != "measure"),
-            "note": "Offline native-gate model (rz/sx/x/zz); counts are model units, not vendor-exact."}
+            "gate_set": info["gate_set"], "vendor_native": info["vendor_native"],
+            "note": ("Vendor native gate set via qiskit-ionq (gpi, gpi2, zz)." if info["vendor_native"] else
+                     "Built-in native-gate model (rz/sx/x/zz): " + info["note"] + ".")}
 
 
 def estimate_ionq_cost(circuits, shots: int = 4096) -> dict:

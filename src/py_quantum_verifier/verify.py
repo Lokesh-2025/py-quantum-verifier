@@ -13,7 +13,8 @@ from .circuits import as_circuit
 from .devices import Device, resolve_device
 from .intelligence import estimate_tolerance_band, resolve_tolerance
 from .native import compile_for_device
-from .simulation import ideal_counts, noisy_counts_native
+from .sources import SourceUnavailable
+from .simulation import cloud_mode, ideal_counts, simulate_native
 from .stabilizer import classical_reduction_check
 from .verdict import Verdict
 
@@ -24,18 +25,27 @@ def provider_of(dev: Device) -> str:
     return "ibm" if dev.target.two_qubit_native == "cz" else "ionq"
 
 
-def hardware_aware_simulation(circuit, dev: Device, shots: int = 4096, seed: int | None = 1234) -> dict:
-    """Compile onto the device (real coupling map when known) and simulate under its noise model."""
+def hardware_aware_simulation(circuit, dev: Device, shots: int = 4096, seed: int | None = 1234, *,
+                              cloud: str = "auto") -> dict:
+    """Compile onto the device (real coupling map when known) and simulate under its noise model.
+
+    IonQ devices use IonQ's free cloud simulator when a key, ``qiskit-ionq`` and internet are available (see
+    :func:`~py_quantum_verifier.simulation.simulate_native`); the result says which simulator ran. ``cloud="require"``
+    raises :class:`SourceUnavailable` instead of falling back to the local model.
+    """
     try:
         native = compile_for_device(circuit, dev)
-        counts = noisy_counts_native(native, dev, shots, seed)
+        counts, sim_info = simulate_native(native, dev, shots, seed, cloud=cloud)
+    except SourceUnavailable:
+        raise
     except Exception as e:
         return {"error": f"hardware-aware simulation failed on {dev.name}: {e}"}
     gsc = gate_synthesis_check(circuit, dev, transpiled=native)
     ops = native.count_ops()
     out = {"counts": counts, "total_shots": sum(counts.values()), "transpiled_gate_count": native.size(),
            "gate_synthesis_check": gsc, "calibration": dev.calibration.summary() if dev.calibration else None,
-           "simulation_type": (f"full noisy simulation, {dev.provenance}"),
+           "simulation_type": (f"full noisy simulation on {sim_info['simulator']}, {dev.provenance}"),
+           "simulator": sim_info["simulator"], "simulator_info": sim_info,
            "_native": native}
     if provider_of(dev) == "ibm":
         n_2q = sum(ops.get(k, 0) for k in ("cx", "ecr", "cz"))
@@ -132,14 +142,18 @@ def verify_experiment(
         return _block(checks, metrics, dev, f"Ideal simulation failed: {e}")
     checks["ideal_simulation"] = {"top_outcomes": dict(sorted(ideal.items(), key=lambda kv: -kv[1])[:5])}
 
-    hw = hardware_aware_simulation(qc, dev, shots, seed)
+    hw = hardware_aware_simulation(qc, dev, shots, seed, cloud=cloud_mode(source))
     if "error" in hw:
         checks["noisy_simulation"] = {"error": hw["error"]}
         return _block(checks, metrics, dev, hw["error"])
     native = hw.pop("_native")
     gsc = hw["gate_synthesis_check"]
     checks["noisy_simulation"] = {"top_outcomes": dict(sorted(hw["counts"].items(), key=lambda kv: -kv[1])[:5]),
-                                  "simulation_type": hw["simulation_type"], "noise": dev.noise.__dict__}
+                                  "simulation_type": hw["simulation_type"], "noise": dev.noise.__dict__,
+                                  **{k: v for k, v in hw["simulator_info"].items() if k != "qiskit_ionq"}}
+    metrics["simulator"] = hw["simulator"]
+    if "gate_set" in hw["simulator_info"]:
+        metrics["gate_set"] = hw["simulator_info"]["gate_set"]
     checks["stale_result"] = detect_stale_job_result(hw["counts"], shots)
     checks["gate_synthesis"] = gsc
     metrics.update(logical_gate_count=gsc["logical_gate_count"], native_gate_count=gsc["native_gate_count"],

@@ -2,6 +2,7 @@
 from . import memory
 from ._optional import optional_features
 from .account import ibm_account_check, ionq_account_check
+from .calibration import Calibration
 from .checks import gate_synthesis_check, semantic_check, topology_check
 from .checks_extra import (
     aggregate_significance, check_taxonomy, detect_reversed_bitstring_convention, detect_stale_job_result,
@@ -44,7 +45,7 @@ __all__ = [
     "verify_experiment", "falsify_claim", "find_robust_circuit", "find_optimal_backend", "gate_synthesis_check",
     "analyze_circuit_gradients", "diff_compilers", "Verdict", "FalsificationReport",
     # devices & data
-    "Device", "NoiseSpec", "get_device", "resolve_device", "list_devices", "SourceUnavailable", "HistoryUnavailable",
+    "Calibration", "Device", "NoiseSpec", "get_device", "resolve_device", "list_devices", "SourceUnavailable", "HistoryUnavailable",
     "best_qubits", "best_qubits_for_reproducibility", "device_history", "device_profile", "device_on_date",
     "get_alerts", "check_chip_identity", "compare_devices",
     # tolerance & memory

@@ -66,7 +66,7 @@ def build_noise_model(device: Device):
         return nm
     n = device.noise
     if n.p1 > 0:
-        nm.add_all_qubit_quantum_error(depolarizing_error(n.p1, 1), ["sx", "x"])
+        nm.add_all_qubit_quantum_error(depolarizing_error(n.p1, 1), ["sx", "x", "u"])
     if n.p2 > 0:
         two_q = ["rzz"] if device.target.two_qubit_native == "zz" else [device.target.two_qubit_native]
         nm.add_all_qubit_quantum_error(depolarizing_error(n.p2, 2), two_q)
@@ -82,7 +82,7 @@ def noisy_counts_native(native: QuantumCircuit, device: Device, shots: int = 409
     AerSimulator, *_ = _aer()
     sim_circuit = to_simulable(native)
     zz = device.target.two_qubit_native == "zz"
-    basis = sorted((set(device.target.basis_gates) - {"zz"}) | ({"rzz"} if zz else set()))
+    basis = sorted((set(device.target.basis_gates) - {"zz"}) | ({"rzz", "u"} if zz else set()))
     sim = AerSimulator(noise_model=build_noise_model(device),
                        basis_gates=basis + ["measure", "barrier", "delay"])
     res = sim.run(sim_circuit, shots=shots, seed_simulator=seed).result()
@@ -90,5 +90,53 @@ def noisy_counts_native(native: QuantumCircuit, device: Device, shots: int = 409
 
 
 def noisy_counts(circuit: QuantumCircuit, device: Device, shots: int = 4096,
-                 seed: int | None = None) -> dict:
-    return noisy_counts_native(compile_for_device(circuit, device), device, shots, seed)
+                 seed: int | None = None, *, cloud: str = "never") -> dict:
+    """Compile and simulate; local Aer unless ``cloud`` is ``"auto"``/``"require"`` (see :func:`simulate_native`)."""
+    return simulate_native(compile_for_device(circuit, device), device, shots, seed, cloud=cloud)[0]
+
+
+def cloud_mode(source: str) -> str:
+    """Map a data ``source`` onto how strictly IonQ's cloud simulator is wanted."""
+    return {"live": "require", "auto": "auto"}.get(source, "never")
+
+
+def simulate_native(native: QuantumCircuit, device: Device, shots: int = 4096, seed: int | None = None, *,
+                    cloud: str = "auto") -> tuple[dict, dict]:
+    """Noisy simulation of an already-native circuit; returns ``(counts, info)``.
+
+    ``info["simulator"]`` is ``"ionq-cloud-simulator"`` or ``"local-aer"`` (always reported). For IonQ devices with
+    ``IONQ_API_KEY`` + ``qiskit-ionq`` + internet the free cloud simulator is used (``cloud="auto"``/``"require"``);
+    otherwise the local Aer model. ``cloud="require"`` raises :class:`SourceUnavailable` instead of falling back;
+    ``cloud="never"`` always uses local Aer.
+    """
+    from . import ionq_native
+    is_ionq = device.target.two_qubit_native == "zz"
+    info: dict = {"simulator": "local-aer"}
+    if is_ionq:
+        info.update(ionq_native.gateset_info())
+        if cloud != "never":
+            why = ionq_native.cloud_wanted(device)
+            if why is None:
+                try:
+                    out = ionq_native.run_cloud(native, device, shots)
+                    info.update(simulator="ionq-cloud-simulator", noise_model_used=out["noise_model"],
+                                simulator_note=f"IonQ cloud simulator with its named '{out['noise_model']}' noise model "
+                                               "(calibration numbers are not used for the noise)")
+                    return out["counts"], info
+                except ionq_native.CloudSimUnavailable as e:
+                    why = str(e)
+            if cloud == "require":
+                raise ionq_native.CloudSimUnavailable(f"IonQ cloud simulator required but unavailable: {why}")
+            info["simulator_note"] = f"local Aer noise model used; IonQ cloud simulator unavailable: {why}"
+        else:
+            info["simulator_note"] = "local Aer noise model used (cloud simulator not requested)"
+    counts = noisy_counts_native(native, device, shots, seed)
+    return counts, info
+
+
+def simulator_used(device: Device, cloud: str) -> str:
+    """Which simulator a ``cloud`` setting will pick for ``device`` (reported on results; never contacts IonQ)."""
+    from . import ionq_native
+    if device.target.two_qubit_native == "zz" and cloud != "never" and ionq_native.cloud_wanted(device) is None:
+        return "ionq-cloud-simulator"
+    return "local-aer"

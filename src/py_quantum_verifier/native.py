@@ -131,6 +131,9 @@ def to_native(circuit: QuantumCircuit, target: NativeTarget) -> QuantumCircuit:
 
 def to_simulable(native: QuantumCircuit) -> QuantumCircuit:
     """Rewrite custom native gates into ones Aer understands (zz -> rzz)."""
+    if any(i.operation.name in ("gpi", "gpi2") for i in native.data):
+        from . import ionq_native
+        native = ionq_native.to_aer(native)
     out = native.copy_empty_like()
     for inst in native.data:
         if inst.operation.name == "zz":
@@ -187,4 +190,8 @@ def compile_for_device(circuit: QuantumCircuit, device) -> QuantumCircuit:
             if best is None or key < best[0]:
                 best = (key, out)
         return best[1]
+    if device.target.two_qubit_native == "zz":
+        from . import ionq_native
+        if ionq_native.available():
+            return ionq_native.compile_native(circuit, device.target, device.name)
     return to_native(circuit, device.target)
