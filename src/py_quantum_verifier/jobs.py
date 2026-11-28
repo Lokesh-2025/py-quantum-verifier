@@ -8,6 +8,8 @@ Safety design (nothing here is exercised against real hardware by this library's
 """
 from __future__ import annotations
 
+from ._env import env
+
 import os
 
 from qiskit import qasm2
@@ -34,7 +36,7 @@ def _refuse(msg: str, **extra) -> dict:
 
 def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitstrings=None,
                expected_amplification=None, tolerance=None, confirm_real_hardware: bool = False,
-               confirm_despite_drift_alert: bool = False, source: str = "auto", max_age_hours: float = 2.0,
+               confirm_despite_drift_alert: bool = False, source: str = "auto", max_age_hours: float = 6.0,
                service=None, ionq_provider=None, ionq_http_get=None, sampler_cls=None) -> dict:
     """Verify, check budget/quota, then submit. Returns ``{"submitted": True, "job_id": ...}`` or a refusal.
 
@@ -125,7 +127,7 @@ def _send(provider, name, qc, shots, service, ionq_provider, sampler_cls=None) -
             from qiskit_ibm_runtime import SamplerV2 as sampler_cls
         return sampler_cls(mode=backend).run([isa], shots=shots).job_id()
     if ionq_provider is None:
-        key = os.getenv("IONQ_API_KEY")
+        key = env("IONQ_API_KEY")
         if not key:
             raise SourceUnavailable("IONQ_API_KEY is not set (environment or .env)")
         from qiskit_ionq import IonQProvider
@@ -149,7 +151,7 @@ def job_status(job_id: str, provider: str, device: str | None = None, *, service
 
 def _ionq_backend(device, ionq_provider):
     if ionq_provider is None:
-        key = os.getenv("IONQ_API_KEY")
+        key = env("IONQ_API_KEY")
         if not key:
             raise SourceUnavailable("IONQ_API_KEY is not set (environment or .env)")
         from qiskit_ionq import IonQProvider

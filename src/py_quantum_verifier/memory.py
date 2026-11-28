@@ -5,6 +5,8 @@ Enable with ``memory.enable("path/to/file.db")`` (or set ``PQV_MEMORY_DB``). Whi
 """
 from __future__ import annotations
 
+from ._env import env
+
 import hashlib
 import json
 import os
@@ -55,7 +57,7 @@ def disable() -> None:
 
 
 def db_path() -> str | None:
-    return _path or os.getenv("PQV_MEMORY_DB") or None
+    return _path or env("PQV_MEMORY_DB") or None
 
 
 def is_enabled() -> bool:

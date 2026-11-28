@@ -39,12 +39,12 @@ def test_snapshot_used_when_fresh(fake_db):
 
 
 def test_stale_snapshot_rejected_in_auto_and_explicit(monkeypatch):
-    db = build_fake_db(polled_hours_ago=5)
+    db = build_fake_db(polled_hours_ago=8)
     from py_quantum_verifier import turso
     monkeypatch.setattr(turso, "execute", lambda sql, params=(), timeout=0: [tuple(r) for r in db.execute(sql, tuple(params)).fetchall()])
     dev = resolve_device("ibm_fez")
-    assert dev.calibration.source == "builtin" and "limit 2h" in dev.calibration.note
-    with pytest.raises(SourceUnavailable, match="limit 2h"):
+    assert dev.calibration.source == "builtin" and "limit 6h" in dev.calibration.note
+    with pytest.raises(SourceUnavailable, match="limit 6h"):
         resolve_device("ibm_fez", "snapshot")
     assert resolve_device("ibm_fez", "snapshot", max_age_hours=24).calibration.source == "snapshot"
 
@@ -70,7 +70,7 @@ def test_live_path_with_mocked_service(monkeypatch):
                        pair_error={(0, 1): .01, (1, 0): .01, (1, 2): .01, (2, 1): .01})
     monkeypatch.setattr(sources, "_live_ibm", lambda name: live)
     dev = resolve_device("ibm_fez")
-    assert dev.calibration.source == "live" and dev.provenance == "calibration: live ibm_fez, 2026-01-01 00:00:00+00:00"
+    assert dev.calibration.source == "live" and dev.provenance.startswith("calibration: live ibm_fez, vendor-measured 2026-01-01 00:00:00+00:00, data age")
 
 
 def test_calibration_from_backend_properties_stub():
@@ -90,7 +90,7 @@ def test_calibration_from_backend_properties_stub():
         def readout_error(self, q): return 0.02
 
     cal = sources.calibration_from_properties("ibm_fez", Props(), [(0, 1), (1, 0)])
-    assert cal.label() == "calibration: live ibm_fez, 2026-11-27 16:27:59+00:00"
+    assert cal.label().startswith("calibration: live ibm_fez, vendor-measured 2026-11-27 16:27:59+00:00, data age 0.0h")
     assert cal.t1_us[0] == pytest.approx(100.0) and cal.pair_error[(0, 1)] == 0.01 and cal.gate1q_error[(0, "sx")] == 0.0003
 
 

@@ -27,7 +27,7 @@ def find_robust_circuit(
     variance_penalty: float = 1.0,
     seed: int = 1234,
     source: str = "auto",
-    max_age_hours: float = 2.0,
+    max_age_hours: float = 6.0,
 ) -> dict:
     """Pick the candidate that holds up under the device's noise.
 

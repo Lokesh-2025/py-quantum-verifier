@@ -21,6 +21,7 @@ dependencies = [
     "qiskit-aer",
     "numpy",
     "requests",
+    "python-dotenv",
 ]
 
 [project.urls]

@@ -20,7 +20,7 @@ def _real_network(monkeypatch):
 def test_real_snapshot_has_real_coupling_map():
     dev = resolve_device("ibm_fez", "snapshot", max_age_hours=72)
     assert dev.calibration.num_qubits == 156 and len(dev.calibration.coupling_edges) == 352
-    assert dev.provenance.startswith("calibration: snapshot ibm_fez, 20")
+    assert dev.provenance.startswith("calibration: snapshot ibm_fez, vendor-measured 20")
 
 
 def test_qaoa_routing_is_seen_on_real_layout():

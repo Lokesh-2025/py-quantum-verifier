@@ -1,22 +1,24 @@
 """Account / quota / budget checks. Read-only API calls; need your own credentials (never stored)."""
 from __future__ import annotations
 
+from ._env import env
+
 import os
 
 from .sources import SourceUnavailable
 
 
 def _ibm_service():
-    token = os.getenv("IBM_QUANTUM_TOKEN")
+    token = env("IBM_QUANTUM_TOKEN")
     if not token:
         raise SourceUnavailable("IBM_QUANTUM_TOKEN is not set (environment or .env)")
     try:
         from qiskit_ibm_runtime import QiskitRuntimeService
     except ImportError as e:
         raise SourceUnavailable('qiskit-ibm-runtime is not installed (pip install "py-quantum-verifier[live]")') from e
-    kwargs = dict(channel=os.getenv("IBM_CHANNEL", "ibm_quantum_platform"), token=token)
-    if os.getenv("IBM_INSTANCE"):
-        kwargs["instance"] = os.environ["IBM_INSTANCE"]
+    kwargs = dict(channel=env("IBM_CHANNEL", "ibm_quantum_platform"), token=token)
+    if env("IBM_INSTANCE"):
+        kwargs["instance"] = env("IBM_INSTANCE")
     return QiskitRuntimeService(**kwargs)
 
 
@@ -34,7 +36,7 @@ def ibm_account_check(service=None) -> dict:
 
 def ionq_account_check(http_get=None) -> dict:
     """IonQ projects this key can submit to, with budgets; flags $0-budget projects."""
-    key = os.getenv("IONQ_API_KEY")
+    key = env("IONQ_API_KEY")
     if not key:
         raise SourceUnavailable("IONQ_API_KEY is not set (environment or .env)")
     if http_get is None:

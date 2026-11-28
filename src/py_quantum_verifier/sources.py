@@ -10,6 +10,8 @@ An explicit ``source="live"`` / ``"snapshot"`` never falls back: it raises.
 """
 from __future__ import annotations
 
+from ._env import env
+
 import os
 import time
 from datetime import datetime, timezone
@@ -17,7 +19,7 @@ from datetime import datetime, timezone
 from . import turso
 from .calibration import Calibration, parse_utc, utcnow
 
-DEFAULT_MAX_AGE_HOURS = 2.0
+DEFAULT_MAX_AGE_HOURS = 6.0
 _CACHE_TTL_S = 900
 _NEG_TTL_S = 60
 _cache: dict[tuple, tuple[float, Calibration]] = {}
@@ -154,7 +156,7 @@ def fetch_snapshot(name: str) -> Calibration:
 def live_available(provider: str) -> str | None:
     """None if live access looks possible, else the reason it is not."""
     if provider == "ibm":
-        if not os.getenv("IBM_QUANTUM_TOKEN"):
+        if not env("IBM_QUANTUM_TOKEN"):
             return "IBM_QUANTUM_TOKEN is not set"
         try:
             import qiskit_ibm_runtime  # noqa: F401
@@ -162,7 +164,7 @@ def live_available(provider: str) -> str | None:
             return 'qiskit-ibm-runtime is not installed (pip install "py-quantum-verifier[live]")'
         return None
     if provider == "ionq":
-        return None if os.getenv("IONQ_API_KEY") else "IONQ_API_KEY is not set"
+        return None if env("IONQ_API_KEY") else "IONQ_API_KEY is not set"
     return f"no live source for provider '{provider}'"
 
 
@@ -205,9 +207,9 @@ def calibration_from_properties(name: str, props, coupling_edges) -> Calibration
 
 def _live_ibm(name: str) -> Calibration:
     from qiskit_ibm_runtime import QiskitRuntimeService
-    kwargs = dict(channel=os.getenv("IBM_CHANNEL", "ibm_quantum_platform"), token=os.environ["IBM_QUANTUM_TOKEN"])
-    if os.getenv("IBM_INSTANCE"):
-        kwargs["instance"] = os.environ["IBM_INSTANCE"]
+    kwargs = dict(channel=env("IBM_CHANNEL", "ibm_quantum_platform"), token=env("IBM_QUANTUM_TOKEN"))
+    if env("IBM_INSTANCE"):
+        kwargs["instance"] = env("IBM_INSTANCE")
     backend = QiskitRuntimeService(**kwargs).backend(name)  # read-only
     props = backend.properties()
     if props is None:
@@ -218,7 +220,7 @@ def _live_ibm(name: str) -> Calibration:
 
 def _live_ionq(name: str) -> Calibration:
     import requests
-    h = {"Authorization": f"apiKey {os.environ['IONQ_API_KEY']}"}
+    h = {"Authorization": "apiKey " + env("IONQ_API_KEY")}
     r = requests.get("https://api.ionq.co/v0.3/backends", headers=h, timeout=15)
     r.raise_for_status()
     entry = next((b for b in r.json() if b.get("backend", b.get("name")) == name), None)

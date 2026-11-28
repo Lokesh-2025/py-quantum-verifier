@@ -79,7 +79,7 @@ def verify_experiment(
     tolerance: float | None = None,
     seed: int | None = 1234,
     source: str = "auto",
-    max_age_hours: float = 2.0,
+    max_age_hours: float = 6.0,
 ) -> Verdict:
     """Run every pre-flight check and return a GO/BLOCK :class:`Verdict`.
 

@@ -58,7 +58,9 @@ class Calibration:
         if self.source == "builtin":
             return f"calibration: built-in typical numbers for {self.device} ({self.note or 'no live data'})"
         when = self.measured_at or "unknown time"
-        return f"calibration: {self.source} {self.device}, {when}"
+        age = self.age_hours()
+        age_txt = f", data age {age:.1f}h (polled {self.fetched_at})" if age is not None else ", data age unknown"
+        return f"calibration: {self.source} {self.device}, vendor-measured {when}{age_txt}"
 
     def age_hours(self) -> float | None:
         dt = parse_utc(self.fetched_at)
@@ -67,5 +69,6 @@ class Calibration:
     def summary(self) -> dict:
         return {"device": self.device, "provider": self.provider, "source": self.source,
                 "calibration_measured_at": self.measured_at, "fetched_at": self.fetched_at,
+                "data_age_hours": None if self.age_hours() is None else round(self.age_hours(), 2),
                 "label": self.label(), "note": self.note, "num_qubits": self.num_qubits,
                 "has_coupling_map": bool(self.coupling_edges)}

@@ -108,7 +108,7 @@ def _from_calibration(cal: Calibration) -> Device:
     return replace(IONQ_FORTE_1, name=cal.device, noise=noise, calibration=cal)
 
 
-def resolve_device(device: "str | Device", source: str = "auto", *, max_age_hours: float = 2.0) -> Device:
+def resolve_device(device: "str | Device", source: str = "auto", *, max_age_hours: float = 6.0) -> Device:
     """Resolve a device with the best available data source, and say which one.
 
     source: "auto" (live > snapshot > built-in), "live", "snapshot" or "builtin".

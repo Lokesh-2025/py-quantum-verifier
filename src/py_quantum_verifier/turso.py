@@ -6,6 +6,8 @@ are never issued from this module.
 """
 from __future__ import annotations
 
+from ._env import env
+
 import os
 
 PUBLIC_URL = "libsql://quantum-device-history-lokesh-2025.aws-us-east-1.turso.io"
@@ -47,8 +49,8 @@ def execute(sql: str, params: tuple = (), *, timeout: float = DEFAULT_TIMEOUT_S)
     """Run one read statement; return rows as tuples. Raises RemoteUnavailable on any failure."""
     import requests  # local import keeps module import free of side effects
 
-    url = os.getenv("TURSO_DATABASE_URL", PUBLIC_URL).replace("libsql://", "https://")
-    token = os.getenv("TURSO_AUTH_TOKEN", PUBLIC_READONLY_TOKEN)
+    url = env("TURSO_DATABASE_URL", PUBLIC_URL).replace("libsql://", "https://")
+    token = env("TURSO_AUTH_TOKEN", PUBLIC_READONLY_TOKEN)
     try:
         resp = requests.post(
             f"{url}/v2/pipeline",

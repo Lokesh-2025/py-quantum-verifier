@@ -54,7 +54,7 @@ def falsify_claim(
     min_effect: float = 0.05,
     seed: int | None = 1234,
     source: str = "auto",
-    max_age_hours: float = 2.0,
+    max_age_hours: float = 6.0,
 ) -> FalsificationReport:
     """Test whether a circuit's claimed effect actually comes from its entangling gates.
 

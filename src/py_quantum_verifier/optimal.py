@@ -18,7 +18,7 @@ def _ionq_fidelity_proxy(qc, dev, shots, seed) -> dict:
 
 
 def find_optimal_backend(circuit, ibm_device: str = "", ionq_device: str = "forte-1", shots: int = 4096, *,
-                         source: str = "auto", max_age_hours: float = 2.0, seed: int | None = 1234) -> dict:
+                         source: str = "auto", max_age_hours: float = 6.0, seed: int | None = 1234) -> dict:
     """Side-by-side IBM vs IonQ: cost (IBM free-tier minutes vs IonQ dollars) and quality (IBM analytical
     fidelity estimate vs IonQ noisy-simulation fidelity proxy), plus a recommendation. The two cost units and the
     two quality signals are *not* collapsed into one score, since the asymmetry is real. Either side may fail

@@ -193,7 +193,7 @@ def check_chip_identity(device: str, compare_days_back: int = 7) -> dict:
                       "calibrated one. Treat a borderline result as inconclusive."}
 
 
-def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours: float = 2.0) -> dict:
+def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours: float = 6.0) -> dict:
     """Best ``n`` qubits by readout error + best two-qubit-gate error (lower is better).
 
     Needs per-qubit calibration, i.e. live (token) or snapshot data; there are no
@@ -233,7 +233,7 @@ def best_qubits(device: str, n: int = 5, *, source: str = "auto", max_age_hours:
 
 
 def best_qubits_for_reproducibility(device: str, n: int = 5, min_history: int = 3, *,
-                                    source: str = "auto", max_age_hours: float = 2.0) -> dict:
+                                    source: str = "auto", max_age_hours: float = 6.0) -> dict:
     """Like best_qubits, plus a penalty for qubits whose own T1 history is volatile."""
     name = _name(device)
     base = best_qubits(name, n=10_000, source=source, max_age_hours=max_age_hours)
@@ -280,7 +280,7 @@ def queue_status() -> dict:
     return {"source": _SNAPSHOT_SRC, "queues": q}
 
 
-def get_device_details(device: str, *, source: str = "auto", max_age_hours: float = 2.0) -> dict:
+def get_device_details(device: str, *, source: str = "auto", max_age_hours: float = 6.0) -> dict:
     """Per-device aggregate calibration (qubits, avg errors, T1/T2) from live or snapshot data, with provenance."""
     name = _name(device)
     cal = resolve_calibration(name, source, max_age_hours=max_age_hours)
@@ -305,7 +305,7 @@ def get_device_details(device: str, *, source: str = "auto", max_age_hours: floa
 
 
 def route_job(circuit, shots: int = 1024, max_minutes: float = 10.0, *, source: str = "auto",
-              max_age_hours: float = 2.0) -> dict:
+              max_age_hours: float = 6.0) -> dict:
     """Recommend the IBM device with the lowest estimated cost that fits the circuit (ties: lowest cx error)."""
     from .circuits import as_circuit
     from .cost import estimate_runtime

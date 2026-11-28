@@ -73,7 +73,7 @@ def _pending_jobs(device_name: str, dev) -> tuple[int | None, str]:
     return (int(rows[0][0]), f"snapshot database, {rows[0][1]}") if rows else (None, "unknown (no snapshot)")
 
 
-def estimate_runtime(circuit, device: str, shots: int = 1024, *, source: str = "auto", max_age_hours: float = 2.0,
+def estimate_runtime(circuit, device: str, shots: int = 1024, *, source: str = "auto", max_age_hours: float = 6.0,
                      pending_jobs: int | None = None) -> dict:
     """Estimate IBM QPU minutes: queue wait (30 s per pending job) + execution (shots x depth x 1us + 2 s)."""
     qc = as_circuit(circuit)

@@ -11,6 +11,7 @@ from py_quantum_verifier import memory, sources, turso
 def _isolated(monkeypatch):
     for k in ("IBM_QUANTUM_TOKEN", "IONQ_API_KEY", "PQV_MEMORY_DB"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("PQV_NO_DOTENV", "1")   # tests never read a developer's real .env
     memory.disable()
     sources.clear_cache()
 
