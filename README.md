@@ -250,4 +250,6 @@ PQV_RUN_NETWORK=1 pytest tests/test_network.py   # optional: hits the public sna
 IONQ_API_KEY=... PQV_RUN_LIVE=1 pytest -m live tests/test_live_readonly.py   # optional: read-only, your own key
 ```
 
+See [`CHANGELOG.md`](CHANGELOG.md) for what is new in 0.2.0 and [`DECISIONS.md`](DECISIONS.md) for every judgment call.
+
 MIT licensed.
