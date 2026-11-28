@@ -244,7 +244,7 @@ def best_qubits_for_reproducibility(device: str, n: int = 5, min_history: int = 
     scored = []
     for q in base["best_qubits"]:
         h = history.get(q["qubit"], [])
-        if len(h) >= min_history and statistics.mean(h) > 0:
+        if len(h) >= max(min_history, 2) and statistics.mean(h) > 0:  # stdev needs >= 2 points (the reference raises here when min_history=1)
             cv, low = statistics.stdev(h) / statistics.mean(h), False
         else:
             cv, low = None, True

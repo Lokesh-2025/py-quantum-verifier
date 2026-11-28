@@ -35,7 +35,7 @@ def _refuse(msg: str, **extra) -> dict:
 def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitstrings=None,
                expected_amplification=None, tolerance=None, confirm_real_hardware: bool = False,
                confirm_despite_drift_alert: bool = False, source: str = "auto", max_age_hours: float = 2.0,
-               service=None, ionq_provider=None, ionq_http_get=None) -> dict:
+               service=None, ionq_provider=None, ionq_http_get=None, sampler_cls=None) -> dict:
     """Verify, check budget/quota, then submit. Returns ``{"submitted": True, "job_id": ...}`` or a refusal.
 
     IMPORTANT: for real hardware this spends QPU quota (IBM) or money (IonQ). The library's tests never do that.
@@ -77,7 +77,7 @@ def submit_job(circuit, device: str, shots: int = 1024, *, expected_marked_bitst
             return _refuse(budget["error"], hint=budget.get("hint"), budget=budget, verdict=verdict)
         notes.extend(budget.get("notes", []))
 
-    job_id = _send(provider, canon, qc, shots, service, ionq_provider)
+    job_id = _send(provider, canon, qc, shots, service, ionq_provider, sampler_cls)
 
     pred = None
     if expected_marked_bitstrings and memory.is_enabled():
@@ -115,14 +115,15 @@ def _budget_check(provider, name, qc, shots, service, ionq_http_get) -> dict:
         return {"notes": [f"budget check skipped: {e}"]}
 
 
-def _send(provider, name, qc, shots, service, ionq_provider) -> str:
+def _send(provider, name, qc, shots, service, ionq_provider, sampler_cls=None) -> str:
     if provider == "ibm":
         from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
         service = service or _ibm_service()
         backend = service.backend(name)
         isa = generate_preset_pass_manager(backend=backend, optimization_level=1).run(qc)
-        from qiskit_ibm_runtime import SamplerV2 as Sampler
-        return Sampler(mode=backend).run([isa], shots=shots).job_id()
+        if sampler_cls is None:
+            from qiskit_ibm_runtime import SamplerV2 as sampler_cls
+        return sampler_cls(mode=backend).run([isa], shots=shots).job_id()
     if ionq_provider is None:
         key = os.getenv("IONQ_API_KEY")
         if not key:

@@ -36,7 +36,7 @@ def clear_cache() -> None:
 # ---------------------------------------------------------------- naming
 _IONQ_ALIASES = {"forte-1": "qpu.forte-1", "forte1": "qpu.forte-1", "forte-enterprise-1": "qpu.forte-enterprise-1",
                  "forte-enterprise": "qpu.forte-enterprise-1", "aria-1": "qpu.aria-1", "aria-2": "qpu.aria-2",
-                 "forte-enterprise-3": "qpu.forte-enterprise-3", "simulator": "simulator"}
+                 "forte-enterprise-3": "qpu.forte-enterprise-3", "simulator": "simulator", "ionq_simulator": "simulator"}
 
 
 def classify(name: str) -> tuple[str, str]:
